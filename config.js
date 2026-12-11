@@ -8,7 +8,7 @@ const PROJET = {
   },
   // Coûts estimés, affichés en toute transparence (à mettre à jour)
   couts: [
-    ["Serveur (VPS-1 OVHcloud, hébergé en France)", "4,57 € / mois"],
+    ["Serveur (VPS-2 OVHcloud, hébergé en France)", "10,19 € / mois"],
     ["Nom de domaine panki-popote.fr", "≈ 6 à 9 € / an"],
     ["Compte développeur Play Store (une seule fois, plus tard)", "25 $"],
   ],
