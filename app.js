@@ -273,22 +273,31 @@ function calculsSemaine() {
   return { ing, b, bioSet, total, totalConv, totalBio, partBio };
 }
 
-// Haut de la carte : totaux + barre (prix global, repères conv/bio, ligne du budget)
+// Haut de la carte : les totaux
 function htmlResHaut(c) {
-  const R = state.reglages, max = state.echelleJauge || 100;
-  const pc = v => Math.max(0, Math.min(100, 100 * v / max)).toFixed(2) + "%";
-  const depasse = c.total > R.budget;
   return `<div class="totaux">
       <div class="principal"><strong>${euros(c.total)}</strong><span>ta semaine (${c.partBio} % bio)</span></div>
       <div><strong>${euros(c.totalConv)}</strong><span>tout conventionnel</span></div>
       <div><strong>${euros(c.totalBio)}</strong><span>tout bio</span></div>
-    </div>
-    <div class="jauge2 ${depasse ? "depasse" : ""}">
+    </div>`;
+}
+
+// La barre : prix de la semaine, repères conv/bio, ligne du budget et son étiquette juste en dessous.
+// Ligne et étiquette sont placées avec la même échelle que le curseur posé par-dessus : elles restent alignées.
+function htmlJauge(c) {
+  const R = state.reglages, max = state.echelleJauge || 100;
+  const p = v => Math.max(0, Math.min(100, 100 * v / max));
+  const pc = v => p(v).toFixed(2) + "%";
+  const depasse = c.total > R.budget;
+  const pb = p(R.budget);
+  const decal = pb < 9 ? "0%" : pb > 91 ? "-100%" : "-50%";
+  return `<div class="jauge2 ${depasse ? "depasse" : ""}">
       <div class="remplissage" style="width:${pc(c.total)}"><span>${euros(c.total)}</span></div>
       <div class="repere" style="left:${pc(c.totalConv)}" title="tout conventionnel"><i>conv.</i></div>
       <div class="repere" style="left:${pc(c.totalBio)}" title="tout bio"><i>bio</i></div>
       <div class="ligne-budget" style="left:${pc(R.budget)}"></div>
-    </div>`;
+    </div>
+    <div class="etiquette-budget ${depasse ? "depasse" : ""}" style="left:${pc(R.budget)};transform:translateX(${decal})">budget ${euros(R.budget)}</div>`;
 }
 
 function htmlResBas(c) {
@@ -344,11 +353,17 @@ function rendreSemaine() {
 
   const c = calculsSemaine();
   // échelle de la barre : un peu au-dessus du plus grand des montants (fixée pendant qu'on fait glisser)
-  state.echelleJauge = Math.max(20, Math.ceil(Math.max(c.totalBio, R.budget, c.total) * 1.2 / 10) * 10);
+  // on garde l'échelle précédente tant qu'elle convient, pour que la barre ne saute pas au relâchement du curseur
+  const besoin = Math.max(c.totalBio, R.budget, c.total);
+  const prec = state.echelleJauge;
+  if (!(prec && besoin <= prec * 0.95 && besoin >= prec * 0.4)) state.echelleJauge = Math.max(20, Math.ceil(besoin * 1.2 / 10) * 10);
 
   html += `<div id="res-haut">${htmlResHaut(c)}</div>
-    <input type="range" class="curseur-budget" data-curseur="budget" min="0" max="${state.echelleJauge}" step="1" value="${Math.min(R.budget, state.echelleJauge)}" aria-label="Budget de la semaine">
-    <p class="aide centre">↑ fais glisser pour placer ta limite de budget</p>
+    <div class="zone-jauge">
+      <div id="jauge">${htmlJauge(c)}</div>
+      <input type="range" class="curseur-budget" data-curseur="budget" min="0" max="${state.echelleJauge}" step="1" value="${Math.min(R.budget, state.echelleJauge)}" aria-label="Budget de la semaine" title="Fais glisser pour fixer ton budget">
+    </div>
+    <p class="aide centre">fais glisser la ligne noire pour fixer ton budget</p>
     <div id="res-bas">${htmlResBas(c)}</div>
     <div class="curseurs">
       ${curseur("personnes", "Personnes", 1, 10, 1, R.personnes)}
@@ -368,6 +383,7 @@ function majDirect() {
   if (!state.plan || !state.plan.length) return;
   const c = calculsSemaine();
   $("#res-haut").innerHTML = htmlResHaut(c);
+  $("#jauge").innerHTML = htmlJauge(c);
   $("#res-bas").innerHTML = htmlResBas(c);
   $("#jours").innerHTML = htmlJours(c);
 }

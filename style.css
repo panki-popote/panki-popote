@@ -121,14 +121,25 @@ footer#credits.cache { display: none; }
 .gout.g-1 { background: #fdecea; border-color: #c0392b; color: #c0392b; text-decoration: line-through; }
 
 /* Barre de budget et curseurs */
-.jauge2 { position: relative; height: 34px; background: #eee; border-radius: 9px; margin: 14px 0 0; overflow: visible; }
+.zone-jauge { position: relative; margin: 22px 0 0; padding-bottom: 34px; }
+.jauge2 { position: relative; height: 34px; background: #eee; border-radius: 9px; overflow: visible; }
 .jauge2 .remplissage { height: 100%; background: var(--vert); border-radius: 9px; transition: width .15s; display: flex; align-items: center; justify-content: flex-end; min-width: 70px; }
 .jauge2 .remplissage span { color: #fff; font-weight: 700; font-size: .9rem; padding: 0 8px; white-space: nowrap; }
 .jauge2.depasse .remplissage { background: #c0392b; }
 .jauge2 .repere { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed rgba(0,0,0,.35); }
 .jauge2 .repere i { position: absolute; top: -17px; left: -14px; font-size: .68rem; font-style: normal; color: var(--gris); }
-.jauge2 .ligne-budget { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; background: #222; border-radius: 2px; }
-.curseur-budget { width: 100%; margin: 6px 0 0; accent-color: #222; cursor: pointer; }
+.jauge2 .ligne-budget { position: absolute; top: -7px; height: 48px; width: 4px; margin-left: -2px; background: #222; border-radius: 2px; pointer-events: none; z-index: 1; }
+.etiquette-budget { position: absolute; top: 44px; background: #222; color: #fff; font-size: .8rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; pointer-events: none; }
+.etiquette-budget.depasse { background: #c0392b; }
+/* Curseur invisible posé sur la barre : le pouce (30 px) est centré sur la valeur grâce au débord de 15 px de chaque côté */
+.curseur-budget { position: absolute; top: -8px; left: -15px; width: calc(100% + 30px); height: 74px; margin: 0; padding: 0;
+  -webkit-appearance: none; appearance: none; background: transparent; cursor: ew-resize; z-index: 2; touch-action: none; }
+.curseur-budget::-webkit-slider-runnable-track { height: 74px; background: transparent; border: 0; }
+.curseur-budget::-moz-range-track { height: 74px; background: transparent; border: 0; }
+.curseur-budget::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 74px; background: transparent; border: 0; }
+.curseur-budget::-moz-range-thumb { width: 30px; height: 74px; background: transparent; border: 0; border-radius: 0; }
+.curseur-budget:focus-visible { outline: none; }
+.zone-jauge:focus-within .ligne-budget { box-shadow: 0 0 0 3px rgba(34,34,34,.25); }
 .centre { text-align: center; margin-top: 0; }
 .resume .rouge { color: #c0392b; font-weight: 600; }
 .curseurs { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 16px; margin-top: 8px; }
