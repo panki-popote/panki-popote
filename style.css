@@ -151,3 +151,20 @@ footer#credits.cache { display: none; }
 .lien-soutien { text-align: center; margin: 18px 0 6px; }
 .lien { border: 0; background: none; color: var(--gris); font-size: .8rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .lien:hover { color: #c0392b; }
+
+/* Bannière festive et réseaux */
+.banniere-fete { position: relative; margin: 14px 0; padding: 18px 16px 16px; border-radius: 16px; color: #fff; text-align: center;
+  background: linear-gradient(120deg, #ff7a59 0%, #ffb347 35%, #f06292 70%, #7e57c2 100%); box-shadow: 0 6px 18px rgba(240, 98, 146, .25); }
+.banniere-fete h2 { color: #fff; font-size: 1.3rem; margin: 4px 0 6px; text-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.banniere-fete p { margin: 0 0 12px; font-size: .95rem; }
+.banniere-fete .confettis { font-size: 1.4rem; letter-spacing: 6px; animation: sautille 2.4s ease-in-out infinite; }
+@keyframes sautille { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .banniere-fete .confettis { animation: none; } }
+.banniere-fete .suivre { margin: 12px 0 6px; font-weight: 600; }
+.reseaux { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; }
+.reseau { display: inline-block; padding: 7px 13px; border-radius: 20px; background: #fff; color: var(--c); border: 2px solid #fff;
+  font-weight: 700; font-size: .85rem; text-decoration: none; cursor: pointer; transition: transform .1s; }
+.reseau:hover { transform: scale(1.06); background: var(--c); color: #fff; }
+.fermer-banniere { position: absolute; top: 6px; right: 8px; border: 0; background: rgba(255,255,255,.25); color: #fff; border-radius: 50%; width: 26px; height: 26px; cursor: pointer; }
+.banniere-fete .confettis { pointer-events: none; }
+.fermer-banniere { z-index: 2; }

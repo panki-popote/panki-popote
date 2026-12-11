@@ -67,6 +67,9 @@ function sauver() {
 }
 
 // ---------- Outils ----------
+const URL_OP = "https://prices.openfoodfacts.org";
+const LIEN_OP = `<a href="${URL_OP}" target="_blank" rel="noopener">Open Prices</a>`;
+const LIEN_OFF = `<a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const euros = n => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 const $ = sel => document.querySelector(sel);
@@ -243,6 +246,7 @@ function generer() {
     if (c < meilleurCout) { meilleur = p; meilleurCout = c; }
   }
   state.plan = meilleur;
+  state.reglages.semainesGenerees = (state.reglages.semainesGenerees || 0) + 1;
   state.achetes.clear();
   sauver(); rendreTout();
   if (meilleurCout > state.reglages.budget) toast("Impossible de tenir le budget : voici le menu le moins cher trouvé.");
@@ -354,6 +358,7 @@ function rendreSemaine() {
     <div class="btns"><button class="btn" data-action="generer">🔀 Nouvelle semaine</button>
     <button class="btn secondaire" data-onglet-lien="courses">🛒 Liste de courses</button></div>
   </div><div id="jours">${htmlJours(c)}</div>
+  ${(state.reglages.semainesGenerees || 0) >= 3 && !state.reglages.banniereFermee ? banniereFete(true) : ""}
   <p class="lien-soutien"><button class="lien" data-onglet-lien="projet">♥ Panki Popote est gratuit grâce aux dons · Soutenir</button></p>`;
   el.innerHTML = html;
 }
@@ -409,7 +414,7 @@ function texteListe() {
   const lignes = [];
   for (const [id, q] of b) { const i = ing.get(id); if (i) lignes.push(`- ${i.nom}${bioSet.has(id) ? " (bio)" : ""} : ${formatQte(q, i.unite)}`); }
   const op = [...b.keys()].some(id => ing.get(id) && ing.get(id).source === "openprices");
-  return "Courses Panki Popote\n" + lignes.sort().join("\n") + (op ? "\n\nPrix : Open Prices / Open Food Facts (ODbL)" : "");
+  return "Courses Panki Popote\n" + lignes.sort().join("\n") + (op ? "\n\nPrix : Open Prices / Open Food Facts (ODbL) — " + URL_OP : "");
 }
 
 // ---------- Rendu : Recettes ----------
@@ -533,7 +538,7 @@ function rendreIngredients() {
   const liste = [...ingredients().values()].sort((a, b) => a.rayon.localeCompare(b.rayon) || a.nom.localeCompare(b.nom));
   let html = `<div class="carte"><h2>Ingrédients et prix</h2>
     <p class="aide">Prix au kg, au litre ou à la pièce. Tu peux les corriger à la main.</p>
-    <p class="aide">Les fruits et légumes peuvent être mis à jour avec <strong>Open Prices</strong> : des prix relevés en magasin par des particuliers (base libre d'Open Food Facts, sans lien avec les enseignes).</p>
+    <p class="aide">Les fruits et légumes peuvent être mis à jour avec <strong>${LIEN_OP}</strong> : des prix relevés en magasin par des particuliers (base libre d'${LIEN_OFF}, sans lien avec les enseignes).</p>
     ${state.prixServeur ? `<p class="aide">Prix reçus du serveur Panki Popote le ${esc(state.prixServeur.date || "?")} · zone : ${esc(descriptionZone())}. Clique sur « Open Prices » pour voir les relevés magasin par magasin.</p>`
       : `<div class="btns"><button class="btn secondaire" data-action="openprices">🔄 Mettre à jour avec Open Prices</button></div>`}
     <p class="aide" id="op-etat"></p>
@@ -562,7 +567,7 @@ function rendreReglages() {
     </div>
     <div class="carte"><h2>Régime et goûts</h2>${htmlRegimeGouts()}</div>
     <div class="carte"><h2>Serveur Panki Popote</h2>
-    <p class="aide">Le serveur partage les recettes entre utilisateurs et fournit les prix Open Prices de ta région. Aucune donnée personnelle n'y est envoyée.</p>
+    <p class="aide">Le serveur partage les recettes entre utilisateurs et fournit les prix ${LIEN_OP} de ta région. Aucune donnée personnelle n'y est envoyée.</p>
     <label>Adresse du serveur</label><input type="text" id="adresse-serveur" placeholder="http://…" value="${esc(state.serveur)}">
     <h3>Où regarder les prix ?</h3>
     <p class="aide">Zone actuelle : <strong>${esc(descriptionZone())}</strong></p>
@@ -759,7 +764,7 @@ function localiser() {
 }
 function blocTicket() {
   return `<p><strong>🧾 Tu as un ticket de caisse ?</strong></p>
-    <p class="aide">Ajoute-le sur Open Prices : tes prix enrichissent la base commune (et ceux de Panki Popote pour ta zone dès le lendemain). Il faut un compte Open Food Facts, gratuit. Prends le ticket en photo en entier, bien à plat.</p>
+    <p class="aide">Ajoute-le sur ${LIEN_OP} : tes prix enrichissent la base commune (et ceux de Panki Popote pour ta zone dès le lendemain). Il faut un compte ${LIEN_OFF}, gratuit. Prends le ticket en photo en entier, bien à plat.</p>
     <div class="btns"><a class="btn secondaire petit" href="https://prices.openfoodfacts.org/" target="_blank" rel="noopener">Ajouter mon ticket sur Open Prices ↗</a></div>`;
 }
 async function voirReleves(id) {
@@ -774,7 +779,7 @@ async function voirReleves(id) {
       <p class="aide">${d.total} relevé(s) · ${esc(portee)}${d.echelle !== "zone" && /^\d+$/.test(state.reglages.echelle) ? " (aucun relevé dans ta zone, on a élargi)" : ""}</p>
       <p>Prix retenu : <strong>${euros(i.conv)}</strong> en conventionnel, <strong>${euros(i.bio)}</strong> en bio (médianes).</p>
       <table><tr><th>Magasin</th><th>Prix</th><th></th><th>Date</th></tr>${lignes}</table>
-      <p class="aide">Source : Open Prices / Open Food Facts (ODbL).</p>${blocTicket()}`);
+      <p class="aide">Source : ${LIEN_OP} / ${LIEN_OFF} (licence ODbL).</p>${blocTicket()}`);
   } catch (e) { ouvrirModale(`<h2>${esc(i.nom)}</h2><p class="aide">Impossible de charger les relevés (${esc(e.message)}).</p>`); }
 }
 
@@ -832,6 +837,7 @@ function changerOnglet(nom) {
   document.querySelectorAll("#onglets button").forEach(b => b.classList.toggle("actif", b.dataset.onglet === nom));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("actif", p.id === nom));
   window.scrollTo(0, 0);
+  if (typeof rendreCredits === "function") rendreCredits();
 }
 
 document.addEventListener("click", e => {
@@ -860,6 +866,8 @@ document.addEventListener("click", e => {
   else if (d.action === "exporter") exporter();
   else if (d.action === "openprices") majOpenPrices();
   else if (d.action === "synchro") synchroniser();
+  else if (d.action === "fermer-banniere") { state.reglages.banniereFermee = true; sauver(); rendreSemaine(); }
+  else if (d.action === "partage-natif") { navigator.share({ title: "Panki Popote", text: MESSAGE_PARTAGE, url: urlProjet() }).catch(() => {}); }
   else if (d.filtreCat) { state.filtreCat = d.filtreCat; rendreRecettes(); }
   else if (d.action === "zone-chercher") chercherZone();
   else if (d.action === "zone-gps") localiser();
@@ -919,8 +927,45 @@ document.addEventListener("change", e => {
 // Mention de la source dès qu'un prix Open Prices est utilisé (obligation de la licence ODbL)
 function rendreCredits() {
   const utilise = [...ingredients().values()].some(i => i.source === "openprices");
-  $("#credits").classList.toggle("cache", !utilise);
+  const surProjet = document.querySelector("#projet.actif");
+  $("#credits").classList.toggle("cache", !utilise || !!surProjet);
 }
+// ---------- Partage et réseaux ----------
+const urlProjet = () => (typeof PROJET !== "undefined" && PROJET.url) || location.origin;
+const MESSAGE_PARTAGE = "J'utilise Panki Popote pour mes menus de la semaine : gratuit, bio ou pas, sans pub et sans les grandes surfaces 🧺💚";
+function liensPartage() {
+  const u = encodeURIComponent(urlProjet()), t = encodeURIComponent(MESSAGE_PARTAGE), tu = encodeURIComponent(MESSAGE_PARTAGE + " " + urlProjet());
+  return [
+    ["Facebook", `https://www.facebook.com/sharer/sharer.php?u=${u}`, "#1877f2"],
+    ["X / Twitter", `https://x.com/intent/post?text=${t}&url=${u}`, "#111"],
+    ["Threads", `https://www.threads.net/intent/post?text=${tu}`, "#333"],
+    ["Bluesky", `https://bsky.app/intent/compose?text=${tu}`, "#0a7aff"],
+    ["WhatsApp", `https://wa.me/?text=${tu}`, "#1fa855"],
+    ["E-mail", `mailto:?subject=${encodeURIComponent("Panki Popote")}&body=${tu}`, "#8a6d3b"],
+  ];
+}
+function liensReseaux() {
+  const R = (typeof PROJET !== "undefined" && PROJET.reseaux) || {};
+  const noms = { instagram: ["Instagram", "#d6249f"], facebook: ["Facebook", "#1877f2"], twitch: ["Twitch", "#9146ff"], x: ["X / Twitter", "#111"],
+    threads: ["Threads", "#333"], bluesky: ["Bluesky", "#0a7aff"], mastodon: ["Mastodon", "#6364ff"], youtube: ["YouTube", "#e00"], tiktok: ["TikTok", "#111"] };
+  return Object.entries(R).filter(([k, v]) => v && noms[k]).map(([k, v]) => [noms[k][0], v, noms[k][1]]);
+}
+const puceReseau = ([n, u, c]) => `<a class="reseau" style="--c:${c}" href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`;
+function banniereFete(fermable) {
+  const suivre = liensReseaux();
+  return `<div class="banniere-fete">
+    ${fermable ? `<button class="fermer-banniere" data-action="fermer-banniere" aria-label="Fermer">✕</button>` : ""}
+    <div class="confettis">🎉 🥕 🧺 🍅 🎉</div>
+    <h2>Panki Popote te plaît ? Dis-le !</h2>
+    <p>Un petit mot sur tes réseaux, c'est le meilleur coup de pouce : ça fait connaître l'appli, et ça ne coûte rien.</p>
+    <div class="reseaux">
+      ${navigator.share ? `<button class="reseau" style="--c:#c0392b" data-action="partage-natif">📤 Partager…</button>` : ""}
+      ${liensPartage().map(puceReseau).join("")}
+    </div>
+    ${suivre.length ? `<p class="suivre">Et pour nous suivre :</p><div class="reseaux">${suivre.map(puceReseau).join("")}</div>` : ""}
+  </div>`;
+}
+
 // ---------- Rendu : le projet et les dons ----------
 function rendreProjet() {
   const D = (typeof PROJET !== "undefined" && PROJET.dons) || {};
@@ -945,7 +990,7 @@ function rendreProjet() {
       <li><strong>Gratuite</strong> : toutes les fonctions sont et resteront accessibles à tous.</li>
       <li><strong>Sans publicité</strong>, et sans partenariat avec les enseignes.</li>
       <li><strong>Sans revente de données</strong> : tes menus, tes goûts et tes réglages restent sur ton téléphone. Pas de compte, pas de pistage.</li>
-      <li><strong>Des prix citoyens</strong> : ils viennent d'Open Prices, une base libre alimentée par des particuliers.</li>
+      <li><strong>Des prix citoyens</strong> : ils viennent d'${LIEN_OP}, une base libre alimentée par des particuliers.</li>
       <li><strong>Des recettes partagées</strong> par les utilisateurs, relues avant publication.</li>
     </ul>
   </div>
@@ -956,16 +1001,18 @@ function rendreProjet() {
     ${couts ? `<h3>Où va l'argent ?</h3><table class="couts">${couts}</table>
     <p class="aide">Les comptes seront publiés régulièrement ici. Ce qui dépasse les frais servira à améliorer l'appli.</p>` : ""}
   </div>
+  ${banniereFete(false)}
   <div class="carte">
     <h2>Aider sans donner d'argent</h2>
     <ul class="engagements">
-      <li>🧾 <strong>Ajoute tes tickets de caisse</strong> sur Open Prices : les prix de ta région deviennent plus justes pour tout le monde.</li>
+      <li>🧾 <strong>Ajoute tes tickets de caisse</strong> sur ${LIEN_OP} : les prix de ta région deviennent plus justes pour tout le monde.</li>
       <li>📤 <strong>Partage tes recettes</strong> depuis l'onglet Recettes.</li>
       <li>💬 <strong>Parles-en</strong> autour de toi, et dis-nous ce qui manque.</li>
     </ul>
     ${PROJET && PROJET.contact ? `<p>Contact : <a href="mailto:${esc(PROJET.contact)}">${esc(PROJET.contact)}</a></p>` : ""}
   </div>
-  <p class="aide centre">Prix : Open Prices / Open Food Facts (licence ODbL) · Géolocalisation : IGN / Base Adresse Nationale</p>`;
+  <div class="carte"><h2>Sources et licences</h2>
+    <p class="aide">Prix : ${LIEN_OP} / ${LIEN_OFF} (licence ODbL) · Géolocalisation : <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN</a> / <a href="https://adresse.data.gouv.fr" target="_blank" rel="noopener">Base Adresse Nationale</a> · Code : licence AGPL v3 · Recettes : CC BY-SA 4.0</p></div>`;
 }
 
 function rendreTout() { rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }
