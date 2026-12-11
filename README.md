@@ -35,6 +35,7 @@ Sans serveur, on peut aussi ouvrir `index.html` directement : l'appli marche seu
 | `data.js` | Ingrédients (prix conventionnel / bio, type) et recettes de base |
 | `recettes_carnet.js` | Recettes du carnet familial |
 | `config.js` | Liens de dons, coûts affichés, contact |
+| `mascottes.js`, `icon*` | Mascottes (T-rex et brocoli) et icônes, générées par `outils/generer_mascottes.py` |
 | `serveur/` | Serveur Rust (axum + SQLite) : recettes partagées, prix Open Prices par zone |
 | `maj_prix.py` | Mise à jour des prix sans serveur (facultatif) |
 | `deploiement/` | Mise en ligne : Caddy (HTTPS), service systemd durci, sauvegardes, guide |

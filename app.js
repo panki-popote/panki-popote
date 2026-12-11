@@ -693,7 +693,7 @@ function htmlRegimeGouts() {
 }
 function rendreAccueil() {
   const boite = $(".modale-boite"), y = boite.scrollTop;
-  ouvrirModale(`<h2>Bienvenue sur Panki Popote 🧺</h2>
+  ouvrirModale(`<div class="accueil-dessin">${dessin("duo")}</div><h2>Bienvenue sur Panki Popote !</h2>
     <p>Quelques réglages pour que les menus te ressemblent. Tu pourras tout changer ensuite dans l'onglet <strong>Réglages</strong>.</p>
     <div class="rangee"><div><label>Combien de personnes ?</label><input type="number" min="1" max="12" data-reglage="personnes" value="${state.reglages.personnes}"></div>
     <div><label>Budget de la semaine (€)</label><input type="number" min="0" step="5" data-reglage="budget" value="${state.reglages.budget}"></div></div>
@@ -833,10 +833,27 @@ function ouvrirModale(html) { $("#modale-contenu").innerHTML = html; $("#modale"
 function fermerModale() { $("#modale").classList.add("cache"); }
 
 // ---------- Événements ----------
+// ---------- Mascottes : un personnage par onglet ----------
+const MASCOTTE_ONGLET = {
+  semaine: ["chef", "Le chef T-rex a préparé ta semaine."],
+  courses: ["courses", "Panier prêt ? On file faire les courses !"],
+  recettes: ["cocotte", "Qu'est-ce qu'on mijote aujourd'hui ?"],
+  ingredients: ["brocoli", "Des prix citoyens, relevés près de chez toi."],
+  reglages: ["brocoli", "Dis-nous ce que tu aimes, et ce que tu n'aimes pas."],
+  projet: ["calin", "Merci de faire vivre Panki Popote !"],
+};
+const dessin = cle => (typeof MASCOTTES !== "undefined" && MASCOTTES[cle]) || "";
+function afficherMascotte(onglet) {
+  const [cle, phrase] = MASCOTTE_ONGLET[onglet] || MASCOTTE_ONGLET.semaine;
+  const el = $("#mascotte"); if (!el) return;
+  el.innerHTML = `<div class="mascotte-dessin">${dessin(cle)}</div><p>${esc(phrase)}</p>`;
+}
+
 function changerOnglet(nom) {
   document.querySelectorAll("#onglets button").forEach(b => b.classList.toggle("actif", b.dataset.onglet === nom));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("actif", p.id === nom));
   window.scrollTo(0, 0);
+  afficherMascotte(nom);
   if (typeof rendreCredits === "function") rendreCredits();
 }
 
@@ -955,7 +972,7 @@ function banniereFete(fermable) {
   const suivre = liensReseaux();
   return `<div class="banniere-fete">
     ${fermable ? `<button class="fermer-banniere" data-action="fermer-banniere" aria-label="Fermer">✕</button>` : ""}
-    <div class="confettis">🎉 🥕 🧺 🍅 🎉</div>
+    <div class="confettis">${dessin("calin")}</div>
     <h2>Panki Popote te plaît ? Dis-le !</h2>
     <p>Un petit mot sur tes réseaux, c'est le meilleur coup de pouce : ça fait connaître l'appli, et ça ne coûte rien.</p>
     <div class="reseaux">
@@ -980,7 +997,7 @@ function rendreProjet() {
   const couts = ((typeof PROJET !== "undefined" && PROJET.couts) || []).map(([n, v]) => `<tr><td>${esc(n)}</td><td>${esc(v)}</td></tr>`).join("");
   $("#projet").innerHTML = `
   <div class="carte projet-intro">
-    <h2>🧺 Panki Popote, c'est quoi ?</h2>
+    <h2>Panki Popote, c'est quoi ?</h2>
     <p>Une appli pour préparer les menus de la semaine, faire ses courses et <strong>manger bien sans se ruiner</strong>, en bio, en conventionnel ou un peu des deux.</p>
     <p>Elle est née d'une envie simple : une appli de menus <strong>gratuite</strong>, qui laisse vraiment le choix du bio et qui ne dépend pas des grandes surfaces.</p>
   </div>
@@ -1017,6 +1034,8 @@ function rendreProjet() {
 
 function rendreTout() { rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }
 rendreTout();
+{ const l = $("#logo-entete"); if (l) l.innerHTML = dessin("duo"); }
+afficherMascotte("semaine");
 synchroniser();
 if (!state.reglages.accueilFait) { state.accueilOuvert = true; rendreAccueil(); }
 

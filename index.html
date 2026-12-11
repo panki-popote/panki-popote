@@ -7,11 +7,12 @@
 <meta name="theme-color" content="#3f7d3a">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>🧺 Panki Popote</h1>
+  <h1><span id="logo-entete" aria-hidden="true"></span>Panki Popote</h1>
   <p class="sous-titre">Menus de la semaine, bio ou pas, à petit prix</p>
 </header>
 
@@ -23,6 +24,8 @@
   <button data-onglet="reglages">Réglages</button>
   <button data-onglet="projet">♥ Projet</button>
 </nav>
+
+<div id="mascotte" class="mascotte" aria-live="polite"></div>
 
 <main>
   <section id="semaine" class="page actif"></section>
@@ -48,6 +51,7 @@
 </div>
 
 <script src="config.js"></script>
+<script src="mascottes.js"></script>
 <script src="data.js"></script>
 <script src="recettes_carnet.js"></script>
 <script src="prix_openprices.js"></script>

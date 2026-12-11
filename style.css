@@ -168,3 +168,15 @@ footer#credits.cache { display: none; }
 .fermer-banniere { position: absolute; top: 6px; right: 8px; border: 0; background: rgba(255,255,255,.25); color: #fff; border-radius: 50%; width: 26px; height: 26px; cursor: pointer; }
 .banniere-fete .confettis { pointer-events: none; }
 .fermer-banniere { z-index: 2; }
+
+/* Mascottes */
+header h1 { display: flex; align-items: center; gap: 8px; }
+#logo-entete svg { width: 40px; height: 40px; background: #fbf6ec; border-radius: 12px; padding: 2px; }
+.mascotte { max-width: 820px; margin: 12px auto 0; padding: 0 14px; display: flex; align-items: center; gap: 12px; }
+.mascotte-dessin { flex: 0 0 76px; height: 76px; border-radius: 50%; background: #fff; border: 3px solid #e9e1cf; display: flex; align-items: center; justify-content: center; }
+.mascotte-dessin svg { width: 64px; height: 64px; }
+.mascotte p { margin: 0; padding: 10px 14px; background: #fff; border: 1px solid var(--bord); border-radius: 14px 14px 14px 4px; font-weight: 600; color: var(--vert); position: relative; }
+.accueil-dessin { width: 120px; height: 120px; margin: 0 auto 6px; }
+.accueil-dessin svg { width: 120px; height: 120px; }
+.banniere-fete .confettis svg { width: 90px; height: 90px; background: rgba(255,255,255,.85); border-radius: 50%; padding: 6px; }
+.banniere-fete .confettis { letter-spacing: 0; }
