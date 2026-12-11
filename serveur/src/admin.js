@@ -12,7 +12,29 @@ async function charger(){
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
     $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";}
+    chargerStats();
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";}
+}
+// ---- statistiques anonymes (compteurs, sans IP ni cookie)
+const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
+async function chargerStats(){
+  try{
+    const d=await api("/api/admin/stats");
+    const auj=new Date().toISOString().slice(0,10);
+    const jours=[];for(let i=29;i>=0;i--){const t=new Date(Date.now()-i*864e5).toISOString().slice(0,10);jours.push(d.jours.find(j=>j.jour===t)||{jour:t,visiteurs:0,pages:0,ouvertures:0});}
+    const j0=jours[29],sem=jours.slice(-7).reduce((s,j)=>s+j.visiteurs,0),mois=jours.reduce((s,j)=>s+j.visiteurs,0);
+    const max=Math.max(1,...jours.map(j=>j.visiteurs));
+    const fr=t=>t.slice(8,10)+"/"+t.slice(5,7);
+    const bloc=cle=>{const l=d.repartition[cle]||[],m=Math.max(1,...l.map(x=>x[1]));
+      return `<div><h3>${NOMS[cle]}</h3>${l.length?l.map(([v,n])=>`<div class="ligne"><span title="${esc(v)}">${esc(v||"—")}</span><i style="width:${Math.max(3,Math.round(100*n/m))}px"></i><b>${n}</b></div>`).join(""):'<p class="aide">Pas encore de données.</p>'}</div>`;};
+    $("#stats").innerHTML=`<div class="carte"><h2>📊 Fréquentation</h2>
+      <div class="stats-chiffres"><div><strong>${j0.visiteurs}</strong>visiteurs aujourd'hui</div><div><strong>${sem}</strong>sur 7 jours</div><div><strong>${mois}</strong>sur 30 jours</div><div><strong>${j0.ouvertures}</strong>ouvertures aujourd'hui</div></div>
+      <div class="histo">${jours.map(j=>`<div style="height:${Math.round(100*j.visiteurs/max)}%" title="${fr(j.jour)} : ${j.visiteurs} visiteur(s), ${j.pages} page(s)"></div>`).join("")}</div>
+      <div class="histo-dates"><span>${fr(jours[0].jour)}</span><span>aujourd'hui</span></div>
+      <p class="aide">Visiteurs différents par jour (survole une barre pour le détail). Un visiteur revenu plusieurs jours compte une fois par jour.</p>
+      <div class="repart">${["region","departement","provenance","appareil"].map(bloc).join("")}</div>
+      <p class="aide">Sur 30 jours. Région et département : ceux choisis dans l'appli (jamais déduits de l'adresse IP). Aucune IP, aucun cookie, aucun identifiant n'est enregistré : seulement des compteurs.</p></div>`;
+  }catch(e){$("#stats").innerHTML='<p class="aide">Statistiques indisponibles : '+esc(e.message)+'</p>';}
 }
 function carte(x){
   const r=x.donnees.recette||{},ings=x.donnees.ingredients||[];

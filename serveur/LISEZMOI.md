@@ -37,6 +37,7 @@ Sur /admin : valider, refuser ou supprimer les recettes, relancer la mise à jou
 - En-têtes de sécurité sur toutes les réponses (CSP stricte, anti-iframe, nosniff, no-referrer…).
 - Administration : jeton comparé en temps constant, blocage 15 min après 10 essais ratés.
 - Envois limités (10 recettes/heure/adresse, 64 Ko), délai max 20 s par requête.
+- Statistiques anonymes (page admin) : seulement des compteurs par jour (visiteurs, région et département choisis dans l'appli, site d'origine, type d'appareil). Un visiteur est reconnu le temps d'une journée par une empreinte salée gardée en mémoire ; le sel change chaque jour et n'est jamais écrit. Aucune IP ni cookie. Compteurs effacés après 400 jours.
 - Mise en ligne avec HTTPS : voir [`../deploiement/DEPLOIEMENT.md`](../deploiement/DEPLOIEMENT.md).
 
 ## Routes
@@ -45,6 +46,7 @@ Sur /admin : valider, refuser ou supprimer les recettes, relancer la mise à jou
 - `GET /api/prix?lat=49.43&lon=2.08&rayon=25&cp=60000` : prix médians autour d'un point ; à défaut de 3 relevés, la région (déduite du code postal), puis la France. `?region=hdf` ou sans paramètre fonctionnent aussi
 - `GET /api/releves?ingredient=carottes&...` : relevés magasin par magasin pour la même zone
 - `GET /api/regions` : liste des régions
+- `GET /api/admin/stats` : statistiques des 30 derniers jours
 - `/admin` et `/api/admin/...` : administration (en-tête `x-panki-admin`)
 
 

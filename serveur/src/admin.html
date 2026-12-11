@@ -8,6 +8,12 @@ h1{color:#3f7d3a}.carte{background:#fff;border:1px solid #e3dfd5;border-radius:1
 button{padding:7px 12px;border-radius:8px;border:1px solid #3f7d3a;background:#3f7d3a;color:#fff;cursor:pointer;margin-right:6px}
 button.non{background:#fff;color:#b33;border-color:#b33}button.gris{background:#fff;color:#3f7d3a}
 input{padding:7px;border:1px solid #e3dfd5;border-radius:8px;width:320px}.aide{color:#6b6b6b;font-size:.88rem}
+.stats-chiffres{display:flex;gap:10px;flex-wrap:wrap}.stats-chiffres div{flex:1;min-width:120px;background:#f4f1ea;border-radius:10px;padding:10px;text-align:center}
+.stats-chiffres strong{display:block;font-size:1.5rem;color:#3f7d3a}.histo{display:flex;align-items:flex-end;gap:3px;height:120px;margin:12px 0 2px;border-bottom:1px solid #e3dfd5}
+.histo div{flex:1;background:#3f7d3a;border-radius:3px 3px 0 0;min-height:2px}.histo-dates{display:flex;justify-content:space-between;font-size:.75rem;color:#6b6b6b}
+.repart{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.repart h3{margin:.3em 0;font-size:1rem}
+.ligne{display:flex;align-items:center;gap:8px;font-size:.88rem;margin:3px 0}.ligne span:first-child{flex:0 0 46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ligne i{display:block;height:10px;background:#a8cf9f;border-radius:5px}.ligne b{font-weight:600;min-width:2.5em;text-align:right}
 .badge{font-size:.75rem;padding:2px 7px;border-radius:6px;background:#fff3e0;color:#d9822b}.badge.ok{background:#e7f2e4;color:#3f7d3a}
 </style></head><body>
 <h1>🧺 Panki Popote — administration</h1>
@@ -17,5 +23,6 @@ input{padding:7px;border:1px solid #e3dfd5;border-radius:8px;width:320px}.aide{c
   <p class="aide" id="etat"></p>
   <button class="gris" id="maj-prix">🔄 Relancer la mise à jour des prix</button>
 </div>
+<div id="stats"></div>
 <div id="liste"></div>
 <script src="/admin.js"></script></body></html>

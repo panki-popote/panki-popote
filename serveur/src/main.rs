@@ -23,7 +23,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -69,6 +70,16 @@ struct App {
     proxy: bool,
     hsts: bool,
     dossier_app: std::path::PathBuf,
+    stats: Mutex<StatsJour>,
+}
+
+/// Statistiques anonymes du jour. Un visiteur est reconnu par une empreinte (sel du jour + IP + navigateur) :
+/// le sel est tiré au hasard chaque jour et n'est jamais écrit sur le disque, les empreintes restent en mémoire
+/// et sont oubliées le lendemain. Seuls des compteurs sont enregistrés : aucune IP, aucun identifiant.
+struct StatsJour {
+    jour: String,
+    sel: String,
+    vus: HashSet<u64>,
 }
 
 impl App {
@@ -163,6 +174,72 @@ fn egal_temps_constant(a: &[u8], b: &[u8]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+// ---------------------------------------------------------------- statistiques anonymes
+const JOURS_STATS: i64 = 400;
+
+fn est_robot(ua: &str) -> bool {
+    let u = ua.to_ascii_lowercase();
+    u.is_empty() || ["bot", "crawl", "spider", "slurp", "curl", "wget", "python", "go-http", "headless", "monitor", "preview"].iter().any(|m| u.contains(m))
+}
+
+fn appareil(ua: &str) -> &'static str {
+    let u = ua.to_ascii_lowercase();
+    if u.contains("ipad") || u.contains("tablet") { "tablette" } else if u.contains("mobi") || u.contains("android") || u.contains("iphone") { "téléphone" } else { "ordinateur" }
+}
+
+/// Site d'où arrive le visiteur (le nom de domaine seulement), ou « direct »
+fn provenance(h: &HeaderMap) -> String {
+    let hote = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let Some(r) = h.get(header::REFERER).and_then(|v| v.to_str().ok()) else { return "direct".into() };
+    let sans_schema = r.split("://").nth(1).unwrap_or("");
+    let dom: String = sans_schema.split(['/', '?', '#', ':']).next().unwrap_or("").to_ascii_lowercase().chars().take(80).collect();
+    let dom = dom.trim_start_matches("www.").trim_start_matches("m.").to_string();
+    if dom.is_empty() || dom == hote.trim_start_matches("www.") { "direct".into() } else { dom }
+}
+
+impl App {
+    /// Ajoute 1 au compteur (jour, cle, valeur). Si `unique`, une seule fois par visiteur et par jour.
+    fn compter(&self, ip: &str, ua: &str, cle: &str, valeur: &str, unique: bool) {
+        let jour = date_iso(maintenant());
+        {
+            let mut st = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+            if st.jour != jour {
+                *st = StatsJour { jour: jour.clone(), sel: jeton_aleatoire(), vus: HashSet::new() };
+                let _ = self.base().execute("DELETE FROM stats WHERE jour < date('now', ?1)", [format!("-{JOURS_STATS} days")]);
+            }
+            if unique {
+                let mut hs = std::collections::hash_map::DefaultHasher::new();
+                (&st.sel, ip, ua, cle).hash(&mut hs);
+                if !st.vus.insert(hs.finish()) {
+                    return;
+                }
+                if st.vus.len() > 500_000 {
+                    return; // garde-fou mémoire
+                }
+            }
+        }
+        let valeur: String = valeur.chars().take(80).collect();
+        let _ = self.base().execute(
+            "INSERT INTO stats (jour, cle, valeur, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(jour, cle, valeur) DO UPDATE SET n = n + 1",
+            params![jour, cle, valeur],
+        );
+    }
+}
+
+/// Une ouverture de la page de l'appli
+fn noter_visite(app: &App, h: &HeaderMap, adr: SocketAddr) {
+    let ua = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if est_robot(ua) {
+        app.compter("", "", "robots", "", false);
+        return;
+    }
+    let ip = ip_client(app, h, adr);
+    app.compter(&ip, ua, "pages", "", false);
+    app.compter(&ip, ua, "visiteurs", "", true);
+    app.compter(&ip, ua, "appareil", appareil(ua), true);
+    app.compter(&ip, ua, "provenance", &provenance(h), true);
+}
+
 // ---------------------------------------------------------------- base de données
 fn ouvrir_base(chemin: &str) -> Connection {
     let c = Connection::open(chemin).expect("impossible d'ouvrir la base");
@@ -183,7 +260,10 @@ fn ouvrir_base(chemin: &str) -> Connection {
          CREATE TABLE IF NOT EXISTS releves (
             ingredient TEXT NOT NULL, prix REAL NOT NULL, bio INTEGER NOT NULL,
             lat REAL, lon REAL, region TEXT, magasin TEXT, ville TEXT, date TEXT);
-         CREATE INDEX IF NOT EXISTS releves_ing ON releves (ingredient);",
+         CREATE INDEX IF NOT EXISTS releves_ing ON releves (ingredient);
+         CREATE TABLE IF NOT EXISTS stats (
+            jour TEXT NOT NULL, cle TEXT NOT NULL, valeur TEXT NOT NULL, n INTEGER NOT NULL,
+            PRIMARY KEY (jour, cle, valeur));",
     )
     .expect("schéma");
     c
@@ -371,7 +451,22 @@ fn dans_zone(r: &Releve, zone: (f64, f64, f64)) -> Option<f64> {
     (d <= zone.2).then_some(d)
 }
 
-async fn prix(State(app): State<S>, Query(q): Query<ZoneQ>) -> Json<Value> {
+async fn prix(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Query(q): Query<ZoneQ>) -> Json<Value> {
+    // statistiques : d'où viennent les utilisateurs (région et département choisis dans l'appli, jamais l'IP)
+    let ua = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !est_robot(ua) {
+        let ip = ip_client(&app, &h, adr);
+        let (_, reg) = echelles(&q);
+        let nom = reg.as_deref().and_then(|r| REGIONS.iter().find(|x| x.0 == r)).map(|x| x.1).unwrap_or(if q.region.as_deref() == Some("france") { "France entière" } else { "non précisée" });
+        app.compter(&ip, ua, "region", nom, true);
+        if let Some(cp) = q.cp.as_deref() {
+            let dep: String = cp.trim().chars().take(2).collect();
+            if dep.len() == 2 && dep.chars().all(|c| c.is_ascii_alphanumeric()) {
+                app.compter(&ip, ua, "departement", &dep, true);
+            }
+        }
+        app.compter(&ip, ua, "ouvertures", "", false);
+    }
     let c = app.base();
     let tous = lire_releves(&c, None);
     let (zone, region) = echelles(&q);
@@ -532,6 +627,32 @@ async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<Socket
     Json(json!({ "ok": true })).into_response()
 }
 
+async fn admin_stats(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    // par jour, sur 30 jours
+    let mut jours: Vec<Value> = vec![];
+    {
+        let mut st = c.prepare(
+            "SELECT jour, SUM(CASE WHEN cle='visiteurs' THEN n ELSE 0 END), SUM(CASE WHEN cle='pages' THEN n ELSE 0 END),
+                    SUM(CASE WHEN cle='ouvertures' THEN n ELSE 0 END), SUM(CASE WHEN cle='robots' THEN n ELSE 0 END)
+             FROM stats WHERE jour >= date('now','-29 days') GROUP BY jour ORDER BY jour").unwrap();
+        jours = st.query_map([], |r| Ok(json!({ "jour": r.get::<_, String>(0)?, "visiteurs": r.get::<_, i64>(1)?, "pages": r.get::<_, i64>(2)?, "ouvertures": r.get::<_, i64>(3)?, "robots": r.get::<_, i64>(4)? })))
+            .map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or(jours);
+    }
+    // répartitions sur 30 jours (en visiteurs-jours)
+    let mut repart = Map::new();
+    for cle in ["region", "departement", "provenance", "appareil"] {
+        let mut st = c.prepare("SELECT valeur, SUM(n) AS t FROM stats WHERE cle=?1 AND jour >= date('now','-29 days') GROUP BY valeur ORDER BY t DESC LIMIT 30").unwrap();
+        let v: Vec<Value> = st.query_map([cle], |r| Ok(json!([r.get::<_, String>(0)?, r.get::<_, i64>(1)?]))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+        repart.insert(cle.into(), Value::Array(v));
+    }
+    let total: i64 = c.query_row("SELECT COALESCE(SUM(n),0) FROM stats WHERE cle='visiteurs'", [], |r| r.get(0)).unwrap_or(0);
+    Json(json!({ "jours": jours, "repartition": repart, "visiteurs_total": total })).into_response()
+}
+
 async fn admin_maj_prix(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
     if let Err(r) = controle_admin(&app, &h, adr) {
         return r;
@@ -558,6 +679,11 @@ async fn fichier_app(State(app): State<S>, uri: Uri) -> Response {
 
 /// En-têtes de sécurité ajoutés à toutes les réponses
 async fn entetes_securite(State(app): State<S>, req: Request, next: Next) -> Response {
+    if req.method() == axum::http::Method::GET && matches!(req.uri().path(), "/" | "/index.html") {
+        if let Some(ConnectInfo(adr)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+            noter_visite(&app, req.headers(), adr);
+        }
+    }
     let admin = req.uri().path().starts_with("/admin") || req.uri().path().starts_with("/api/admin");
     let mut r = next.run(req).await;
     let h = r.headers_mut();
@@ -740,6 +866,7 @@ async fn main() {
     let app = Arc::new(App {
         db: Mutex::new(db), admin: admin.clone(), categories, envois: Mutex::new(HashMap::new()),
         echecs_admin: Mutex::new(HashMap::new()), proxy, hsts, dossier_app: std::path::PathBuf::from(&dossier_app),
+        stats: Mutex::new(StatsJour { jour: String::new(), sel: String::new(), vus: HashSet::new() }),
     });
     if std::env::var("PANKI_SANS_PRIX").is_err() {
         tokio::spawn(boucle_prix(app.clone()));
@@ -756,6 +883,7 @@ async fn main() {
         .route("/api/admin/recettes", get(admin_liste))
         .route("/api/admin/recettes/{id}/{action}", post(admin_action))
         .route("/api/admin/prix", post(admin_maj_prix))
+        .route("/api/admin/stats", get(admin_stats))
         // tout le reste : uniquement les fichiers de l'appli listés dans FICHIERS_APP
         .fallback(get(fichier_app))
         .layer(middleware::from_fn_with_state(app.clone(), entetes_securite))

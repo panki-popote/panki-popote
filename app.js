@@ -1022,7 +1022,7 @@ function rendreProjet() {
     <ul class="engagements">
       <li><strong>Gratuite</strong> : toutes les fonctions sont et resteront accessibles à tous.</li>
       <li><strong>Sans publicité</strong>, et sans partenariat avec les enseignes.</li>
-      <li><strong>Sans revente de données</strong> : tes menus, tes goûts et tes réglages restent sur ton téléphone. Pas de compte, pas de pistage.</li>
+      <li><strong>Sans revente de données</strong> : tes menus, tes goûts et tes réglages restent sur ton téléphone. Pas de compte, pas de pistage : le serveur ne tient que des compteurs anonymes (nombre de visites, région choisie), sans cookie ni adresse IP.</li>
       <li><strong>Des prix citoyens</strong> : ils viennent d'${LIEN_OP}, une base libre alimentée par des particuliers.</li>
       <li><strong>Des recettes partagées</strong> par les utilisateurs, relues avant publication.</li>
     </ul>
