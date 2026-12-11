@@ -13,7 +13,7 @@ const PROJET = {
     ["Compte développeur Play Store (une seule fois, plus tard)", "25 $"],
   ],
   contact: "",       // adresse e-mail de contact (facultatif)
-  url: "",           // adresse publique de l'appli, pour les partages (ex. "https://panki-popote.fr")
+  url: "https://panki-popote.fr",         // adresse publique de l'appli, pour les partages (ex. "https://panki-popote.fr")
   // Comptes du projet sur les réseaux : les boutons « nous suivre » n'apparaissent que si l'adresse est remplie
   reseaux: {
     instagram: "", facebook: "", twitch: "", x: "", threads: "", bluesky: "", mastodon: "", youtube: "", tiktok: "",
