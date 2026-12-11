@@ -1,0 +1,26 @@
+# Caddy : HTTPS automatique (certificat Let's Encrypt obtenu et renouvelé tout seul)
+# Remplace panki-popote.fr par ton nom de domaine.
+
+panki-popote.fr {
+	# compression
+	encode zstd gzip
+
+	# le site n'est accessible qu'en HTTPS, et le navigateur s'en souvient un an
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header -Server
+
+	# Double protection de l'administration (facultatif mais conseillé) :
+	# un mot de passe demandé par Caddy AVANT même d'arriver au serveur Panki.
+	# Générer le hash avec :  caddy hash-password
+	# @admin path /admin /admin.js /api/admin/*
+	# basic_auth @admin {
+	# 	guillaume COLLER_ICI_LE_HASH
+	# }
+
+	reverse_proxy 127.0.0.1:8080
+}
+
+# Redirige www vers l'adresse principale
+www.panki-popote.fr {
+	redir https://panki-popote.fr{uri} permanent
+}

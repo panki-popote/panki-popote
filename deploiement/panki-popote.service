@@ -1,0 +1,53 @@
+# /etc/systemd/system/panki-popote.service
+# Lance le serveur Panki Popote au démarrage, sous un utilisateur dédié, avec un bac à sable strict.
+[Unit]
+Description=Panki Popote (menus de la semaine)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=panki
+Group=panki
+WorkingDirectory=/opt/panki-popote/serveur
+ExecStart=/opt/panki-popote/serveur/target/release/panki-serveur
+Restart=on-failure
+RestartSec=5
+
+# Réglages
+Environment=PANKI_PROXY=1
+Environment=PANKI_ADRESSE=127.0.0.1:8080
+Environment=PANKI_APP=/opt/panki-popote
+Environment=PANKI_BASE=/var/lib/panki-popote/panki.db
+# Le jeton d'administration est dans un fichier lisible par root seulement
+EnvironmentFile=/etc/panki-popote.env
+
+# Données : /var/lib/panki-popote, seul endroit où le serveur peut écrire
+StateDirectory=panki-popote
+StateDirectoryMode=0750
+UMask=0077
+
+# Bac à sable
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

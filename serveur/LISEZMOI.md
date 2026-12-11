@@ -29,6 +29,15 @@ Sur /admin : valider, refuser ou supprimer les recettes, relancer la mise à jou
 - `PANKI_BASE` : fichier de base (défaut `panki.db`)
 - `PANKI_ADMIN` : jeton d'administration imposé
 - `PANKI_SANS_PRIX=1` : ne pas interroger Open Prices (tests)
+- `PANKI_PROXY=1` : derrière Caddy (mise en ligne) — n'écoute que 127.0.0.1 et lit l'IP réelle transmise par le proxy
+- `PANKI_HSTS=1` : ajoute l'en-tête HSTS (inutile si Caddy l'ajoute déjà)
+
+## Sécurité
+- Seuls les fichiers de l'appli sont servis (liste blanche) : jamais la base, le code ni `.git`.
+- En-têtes de sécurité sur toutes les réponses (CSP stricte, anti-iframe, nosniff, no-referrer…).
+- Administration : jeton comparé en temps constant, blocage 15 min après 10 essais ratés.
+- Envois limités (10 recettes/heure/adresse, 64 Ko), délai max 20 s par requête.
+- Mise en ligne avec HTTPS : voir [`../deploiement/DEPLOIEMENT.md`](../deploiement/DEPLOIEMENT.md).
 
 ## Routes
 - `GET /api/recettes` : recettes validées + ingrédients ajoutés
@@ -38,7 +47,7 @@ Sur /admin : valider, refuser ou supprimer les recettes, relancer la mise à jou
 - `GET /api/regions` : liste des régions
 - `/admin` et `/api/admin/...` : administration (en-tête `x-panki-admin`)
 
-Le dossier `serveur/` n'est jamais servi aux visiteurs.
+
 
 ## Mettre en ligne plus tard
 Le même programme tourne sur un Raspberry Pi ou un petit serveur loué (Linux) :

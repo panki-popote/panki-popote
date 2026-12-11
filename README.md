@@ -23,6 +23,8 @@ cargo run --release
 
 Puis ouvrir l'adresse affichée (par défaut http://localhost:8080). La page d'administration (`/admin`) sert à valider les recettes partagées ; son jeton s'affiche au lancement. Détails dans [`serveur/LISEZMOI.md`](serveur/LISEZMOI.md).
 
+Pour une mise en ligne sécurisée (HTTPS automatique, serveur cloisonné, sauvegardes) : [`deploiement/DEPLOIEMENT.md`](deploiement/DEPLOIEMENT.md).
+
 Sans serveur, on peut aussi ouvrir `index.html` directement : l'appli marche seule, sans recettes partagées ni prix par zone.
 
 ## Organisation du code
@@ -35,6 +37,7 @@ Sans serveur, on peut aussi ouvrir `index.html` directement : l'appli marche seu
 | `config.js` | Liens de dons, coûts affichés, contact |
 | `serveur/` | Serveur Rust (axum + SQLite) : recettes partagées, prix Open Prices par zone |
 | `maj_prix.py` | Mise à jour des prix sans serveur (facultatif) |
+| `deploiement/` | Mise en ligne : Caddy (HTTPS), service systemd durci, sauvegardes, guide |
 
 ## Contribuer
 

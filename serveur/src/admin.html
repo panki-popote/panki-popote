@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
 <title>Panki Popote — administration</title>
 <style>
 body{font-family:system-ui,sans-serif;max-width:820px;margin:0 auto;padding:14px;background:#faf8f3;color:#2b2b2b}
@@ -12,37 +13,9 @@ input{padding:7px;border:1px solid #e3dfd5;border-radius:8px;width:320px}.aide{c
 <h1>🧺 Panki Popote — administration</h1>
 <div class="carte">
   <label>Jeton d'administration (affiché au lancement du serveur)</label><br>
-  <input type="password" id="jeton"> <button onclick="sauver()">OK</button>
+  <input type="password" id="jeton"> <button id="ok">OK</button>
   <p class="aide" id="etat"></p>
-  <button class="gris" onclick="majPrix()">🔄 Relancer la mise à jour des prix</button>
+  <button class="gris" id="maj-prix">🔄 Relancer la mise à jour des prix</button>
 </div>
 <div id="liste"></div>
-<script>
-const $=s=>document.querySelector(s);
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let jeton=localStorage.getItem("panki.admin")||""; $("#jeton").value=jeton;
-function sauver(){jeton=$("#jeton").value.trim();localStorage.setItem("panki.admin",jeton);charger();}
-async function api(url,methode="GET"){const r=await fetch(url,{method:methode,headers:{"x-panki-admin":jeton}});if(!r.ok)throw new Error((await r.json()).erreur||r.status);return r.json();}
-async function charger(){
-  try{
-    const d=await api("/api/admin/recettes");
-    $("#etat").textContent="Prix Open Prices mis à jour le : "+(d.prix_date||"jamais");
-    const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
-    $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
-      +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";}
-}
-function carte(x){
-  const r=x.donnees.recette||{},ings=x.donnees.ingredients||[];
-  return `<div class="carte"><strong>${esc(r.nom)}</strong> <span class="badge ${x.statut==="validee"?"ok":""}">${x.statut}</span>
-  <span class="aide">· envoyée le ${x.cree} · ${r.portions} pers. · ${r.temps} min${r.vege?" · végé":""}</span>
-  <p class="aide">Ingrédients : ${(r.ingr||[]).map(([i,q])=>esc(i)+" "+q).join(", ")}</p>
-  ${ings.length?`<p class="aide">Nouveaux ingrédients : ${ings.map(i=>`${esc(i.nom)} (${esc(i.unite)}, ${i.conv} € / bio ${i.bio} €)`).join(", ")}</p>`:""}
-  <ol>${(r.etapes||[]).map(e=>"<li>"+esc(e)+"</li>").join("")}</ol>
-  ${x.statut==="attente"?`<button onclick="act(${x.id},'valider')">Valider</button><button class="non" onclick="act(${x.id},'refuser')">Refuser</button>`
-   :`<button class="non" onclick="if(confirm('Supprimer définitivement ?'))act(${x.id},'supprimer')">Supprimer</button>`}</div>`;
-}
-async function act(id,a){try{await api(`/api/admin/recettes/${id}/${a}`,"POST");charger();}catch(e){alert(e.message);}}
-async function majPrix(){try{const d=await api("/api/admin/prix","POST");alert(d.message);}catch(e){alert(e.message);}}
-if(jeton)charger();
-</script></body></html>
+<script src="/admin.js"></script></body></html>

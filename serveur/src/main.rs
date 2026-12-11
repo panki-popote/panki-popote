@@ -8,10 +8,13 @@
 //!   PANKI_APP       dossier de l'application    (défaut ..)
 //!   PANKI_BASE      fichier SQLite              (défaut panki.db)
 //!   PANKI_ADMIN     jeton d'administration      (défaut : généré au premier lancement)
+//!   PANKI_PROXY=1   derrière un proxy (Caddy) : écoute sur 127.0.0.1 et lit l'IP réelle dans X-Forwarded-For
+//!   PANKI_HSTS=1    ajoute l'en-tête Strict-Transport-Security (site en HTTPS uniquement)
 
 use axum::{
-    extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -25,18 +28,50 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tower_http::{cors::CorsLayer, services::ServeDir};
+use tower_http::timeout::TimeoutLayer;
 
 const OP_API: &str = "https://prices.openfoodfacts.org/api/v1/prices";
 const UA: &str = "PankiPopote/0.1 (appli libre de menus de la semaine)";
 const MIN_RELEVES: usize = 3;
 const ENVOIS_PAR_HEURE: usize = 10;
+const ECHECS_ADMIN_MAX: u32 = 10;            // tentatives de jeton ratées avant blocage
+const BLOCAGE_ADMIN: Duration = Duration::from_secs(15 * 60);
+
+/// Seuls ces fichiers de l'application sont servis (jamais .git, la base, le code du serveur…)
+const FICHIERS_APP: &[(&str, &str, &str)] = &[
+    ("/", "index.html", "text/html; charset=utf-8"),
+    ("/index.html", "index.html", "text/html; charset=utf-8"),
+    ("/style.css", "style.css", "text/css; charset=utf-8"),
+    ("/app.js", "app.js", "text/javascript; charset=utf-8"),
+    ("/data.js", "data.js", "text/javascript; charset=utf-8"),
+    ("/recettes_carnet.js", "recettes_carnet.js", "text/javascript; charset=utf-8"),
+    ("/config.js", "config.js", "text/javascript; charset=utf-8"),
+    ("/prix_openprices.js", "prix_openprices.js", "text/javascript; charset=utf-8"),
+    ("/sw.js", "sw.js", "text/javascript; charset=utf-8"),
+    ("/manifest.json", "manifest.json", "application/manifest+json"),
+    ("/icon.svg", "icon.svg", "image/svg+xml"),
+];
+
+const CSP_APP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+connect-src 'self' https://data.geopf.fr https://prices.openfoodfacts.org; manifest-src 'self'; worker-src 'self'; \
+object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 struct App {
     db: Mutex<Connection>,
     admin: String,
     categories: Value,
     envois: Mutex<HashMap<String, Vec<Instant>>>,
+    echecs_admin: Mutex<HashMap<String, (u32, Instant)>>,
+    proxy: bool,
+    hsts: bool,
+    dossier_app: std::path::PathBuf,
+}
+
+impl App {
+    /// Accès à la base même si un autre traitement a planté en la tenant
+    fn base(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 type S = Arc<App>;
 
@@ -101,15 +136,27 @@ fn mediane(v: &mut Vec<f64>) -> f64 {
     if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
 }
 
-fn ip_client(h: &HeaderMap, adr: SocketAddr) -> String {
-    for nom in ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"] {
-        if let Some(v) = h.get(nom).and_then(|v| v.to_str().ok()) {
-            if let Some(ip) = v.split(',').next() {
-                return ip.trim().to_string();
+/// Adresse IP du visiteur. Les en-têtes ne sont crus que derrière notre propre proxy :
+/// on prend la DERNIÈRE adresse de X-Forwarded-For, celle ajoutée par le proxy (les précédentes
+/// peuvent être inventées par le client).
+fn ip_client(app: &App, h: &HeaderMap, adr: SocketAddr) -> String {
+    if app.proxy {
+        if let Some(ip) = h.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()) {
+            let ip = ip.trim();
+            if !ip.is_empty() {
+                return ip.chars().take(64).collect();
             }
         }
     }
     adr.ip().to_string()
+}
+
+/// Comparaison en temps constant (évite de deviner le jeton caractère par caractère)
+fn egal_temps_constant(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 // ---------------------------------------------------------------- base de données
@@ -196,10 +243,6 @@ fn nettoyer_ingredient(i: &Value) -> Option<Value> {
 }
 
 // ---------------------------------------------------------------- routes publiques
-async fn introuvable() -> StatusCode {
-    StatusCode::NOT_FOUND
-}
-
 async fn sante() -> Json<Value> {
     Json(json!({ "ok": true, "app": "panki" }))
 }
@@ -211,7 +254,7 @@ async fn regions() -> Json<Value> {
 }
 
 async fn recettes_validees(State(app): State<S>) -> Json<Value> {
-    let c = app.db.lock().unwrap();
+    let c = app.base();
     let mut st = c.prepare("SELECT id, donnees, modifie FROM recettes WHERE statut='validee' ORDER BY id").unwrap();
     let recettes: Vec<Value> = st
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))
@@ -232,14 +275,18 @@ async fn recettes_validees(State(app): State<S>) -> Json<Value> {
 
 async fn envoyer_recette(
     State(app): State<S>,
-    axum::extract::ConnectInfo(adr): axum::extract::ConnectInfo<SocketAddr>,
+    ConnectInfo(adr): ConnectInfo<SocketAddr>,
     entetes: HeaderMap,
     Json(corps): Json<Value>,
 ) -> Response {
     // limite simple : 10 envois par heure et par adresse
-    let ip = ip_client(&entetes, adr);
+    let ip = ip_client(&app, &entetes, adr);
     {
-        let mut e = app.envois.lock().unwrap();
+        let mut e = app.envois.lock().unwrap_or_else(|x| x.into_inner());
+        if e.len() > 5000 {
+            // ménage : on oublie les adresses sans envoi récent
+            e.retain(|_, l| l.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
+        }
         let liste = e.entry(ip).or_default();
         liste.retain(|t| t.elapsed() < Duration::from_secs(3600));
         if liste.len() >= ENVOIS_PAR_HEURE {
@@ -254,7 +301,7 @@ async fn envoyer_recette(
     let ingredients: Vec<Value> = corps["ingredients"].as_array().map(|a| a.iter().take(20).filter_map(nettoyer_ingredient).collect()).unwrap_or_default();
     let donnees = json!({ "recette": recette, "ingredients": ingredients }).to_string();
     let t = maintenant() as i64;
-    let c = app.db.lock().unwrap();
+    let c = app.base();
     c.execute("INSERT INTO recettes (donnees, statut, cree, modifie) VALUES (?1, 'attente', ?2, ?2)", params![donnees, t]).unwrap();
     let id = c.last_insert_rowid();
     Json(json!({ "ok": true, "id": format!("partage_{id}"), "statut": "attente" })).into_response()
@@ -321,7 +368,7 @@ fn dans_zone(r: &Releve, zone: (f64, f64, f64)) -> Option<f64> {
 }
 
 async fn prix(State(app): State<S>, Query(q): Query<ZoneQ>) -> Json<Value> {
-    let c = app.db.lock().unwrap();
+    let c = app.base();
     let tous = lire_releves(&c, None);
     let (zone, region) = echelles(&q);
     let mut par_ing: HashMap<&str, Vec<&Releve>> = HashMap::new();
@@ -370,7 +417,7 @@ async fn prix(State(app): State<S>, Query(q): Query<ZoneQ>) -> Json<Value> {
 /// Liste des relevés d'un ingrédient (magasin, ville, prix), à l'échelle demandée
 async fn liste_releves(State(app): State<S>, Query(q): Query<ZoneQ>) -> Response {
     let Some(ing) = q.ingredient.clone() else { return erreur(StatusCode::BAD_REQUEST, "ingrédient manquant") };
-    let c = app.db.lock().unwrap();
+    let c = app.base();
     let tous = lire_releves(&c, Some(&ing));
     let (zone, region) = echelles(&q);
     let mut choisis: Vec<(&Releve, Option<f64>)> = vec![];
@@ -398,19 +445,50 @@ async fn liste_releves(State(app): State<S>, Query(q): Query<ZoneQ>) -> Response
 }
 
 // ---------------------------------------------------------------- administration
-fn admin_ok(app: &App, h: &HeaderMap) -> bool {
-    h.get("x-panki-admin").and_then(|v| v.to_str().ok()).map(|v| v == app.admin).unwrap_or(false)
-}
-
-async fn page_admin() -> Html<&'static str> {
-    Html(include_str!("admin.html"))
-}
-
-async fn admin_liste(State(app): State<S>, h: HeaderMap) -> Response {
-    if !admin_ok(&app, &h) {
-        return erreur(StatusCode::UNAUTHORIZED, "jeton invalide");
+/// Vérifie le jeton ; après 10 échecs, l'adresse est bloquée 15 minutes
+fn controle_admin(app: &App, h: &HeaderMap, adr: SocketAddr) -> Result<(), Response> {
+    let ip = ip_client(app, h, adr);
+    let mut echecs = app.echecs_admin.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((n, depuis)) = echecs.get(&ip) {
+        if *n >= ECHECS_ADMIN_MAX && depuis.elapsed() < BLOCAGE_ADMIN {
+            return Err(erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'essais, réessaie dans 15 minutes"));
+        }
     }
-    let c = app.db.lock().unwrap();
+    let fourni = h.get("x-panki-admin").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if egal_temps_constant(fourni.as_bytes(), app.admin.as_bytes()) {
+        echecs.remove(&ip);
+        return Ok(());
+    }
+    let e = echecs.entry(ip.clone()).or_insert((0, Instant::now()));
+    if e.1.elapsed() >= BLOCAGE_ADMIN {
+        *e = (0, Instant::now());
+    }
+    e.0 += 1;
+    if e.0 >= ECHECS_ADMIN_MAX {
+        e.1 = Instant::now();
+        eprintln!("[admin] adresse {ip} bloquée 15 min après {} essais de jeton", e.0);
+    }
+    if echecs.len() > 5000 {
+        echecs.retain(|_, (_, t)| t.elapsed() < BLOCAGE_ADMIN);
+    }
+    Err(erreur(StatusCode::UNAUTHORIZED, "jeton invalide"))
+}
+
+async fn page_admin() -> Response {
+    let mut r = Html(include_str!("admin.html")).into_response();
+    r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+async fn script_admin() -> Response {
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], include_str!("admin.js")).into_response()
+}
+
+async fn admin_liste(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
     let mut st = c.prepare("SELECT id, donnees, statut, cree FROM recettes WHERE statut IN ('attente','validee') ORDER BY statut, id DESC").unwrap();
     let v: Vec<Value> = st
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))
@@ -421,11 +499,11 @@ async fn admin_liste(State(app): State<S>, h: HeaderMap) -> Response {
     Json(json!({ "recettes": v, "prix_date": meta(&c, "prix_date") })).into_response()
 }
 
-async fn admin_action(State(app): State<S>, h: HeaderMap, Path((id, action)): Path<(i64, String)>) -> Response {
-    if !admin_ok(&app, &h) {
-        return erreur(StatusCode::UNAUTHORIZED, "jeton invalide");
+async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
     }
-    let c = app.db.lock().unwrap();
+    let c = app.base();
     let t = maintenant() as i64;
     match action.as_str() {
         "valider" => {
@@ -450,13 +528,48 @@ async fn admin_action(State(app): State<S>, h: HeaderMap, Path((id, action)): Pa
     Json(json!({ "ok": true })).into_response()
 }
 
-async fn admin_maj_prix(State(app): State<S>, h: HeaderMap) -> Response {
-    if !admin_ok(&app, &h) {
-        return erreur(StatusCode::UNAUTHORIZED, "jeton invalide");
+async fn admin_maj_prix(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
     }
     let a = app.clone();
     tokio::spawn(async move { maj_prix(a).await });
     Json(json!({ "ok": true, "message": "mise à jour lancée" })).into_response()
+}
+
+// ---------------------------------------------------------------- fichiers de l'appli et en-têtes
+async fn fichier_app(State(app): State<S>, uri: Uri) -> Response {
+    let Some((_, nom, type_mime)) = FICHIERS_APP.iter().find(|(chemin, _, _)| *chemin == uri.path()) else {
+        return (StatusCode::NOT_FOUND, "introuvable").into_response();
+    };
+    match tokio::fs::read(app.dossier_app.join(nom)).await {
+        Ok(contenu) => {
+            // pas de cache pour la page et le service worker (pour recevoir les mises à jour)
+            let cache = if nom.ends_with(".html") || *nom == "sw.js" { "no-cache" } else { "public, max-age=3600" };
+            ([(header::CONTENT_TYPE, *type_mime), (header::CACHE_CONTROL, cache)], contenu).into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "introuvable").into_response(),
+    }
+}
+
+/// En-têtes de sécurité ajoutés à toutes les réponses
+async fn entetes_securite(State(app): State<S>, req: Request, next: Next) -> Response {
+    let admin = req.uri().path().starts_with("/admin") || req.uri().path().starts_with("/api/admin");
+    let mut r = next.run(req).await;
+    let h = r.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
+    h.insert("permissions-policy", HeaderValue::from_static("geolocation=(self), camera=(), microphone=(), payment=()"));
+    h.insert("content-security-policy", HeaderValue::from_static(CSP_APP));
+    if admin {
+        h.insert("x-robots-tag", HeaderValue::from_static("noindex, nofollow"));
+    }
+    if app.hsts {
+        h.insert("strict-transport-security", HeaderValue::from_static("max-age=31536000; includeSubDomains"));
+    }
+    r
 }
 
 // ---------------------------------------------------------------- prix Open Prices
@@ -552,7 +665,7 @@ async fn maj_prix(app: S) {
     let avec_position = resultats.iter().filter(|(_, b)| b.lat.is_some()).count();
     let avec_region = resultats.iter().filter(|(_, b)| b.region.is_some()).count();
     println!("[prix] {} relevés en France, dont {avec_position} localisés et {avec_region} avec une région", resultats.len());
-    let mut c = app.db.lock().unwrap();
+    let mut c = app.base();
     let tx = c.transaction().unwrap();
     tx.execute("DELETE FROM releves", []).unwrap();
     for (ing, b) in &resultats {
@@ -570,7 +683,7 @@ async fn maj_prix(app: S) {
 async fn boucle_prix(app: S) {
     loop {
         let derniere: u64 = {
-            let c = app.db.lock().unwrap();
+            let c = app.base();
             meta(&c, "prix_horodatage").and_then(|s| s.parse().ok()).unwrap_or(0)
         };
         let age = maintenant().saturating_sub(derniere);
@@ -587,6 +700,10 @@ async fn boucle_prix(app: S) {
 #[tokio::main]
 async fn main() {
     let adresse_imposee = std::env::var("PANKI_ADRESSE").ok();
+    let proxy = std::env::var("PANKI_PROXY").map(|v| v == "1").unwrap_or(false);
+    let hsts = std::env::var("PANKI_HSTS").map(|v| v == "1").unwrap_or(false);
+    // derrière un proxy, on n'écoute que la machine elle-même : personne ne peut contourner le proxy
+    let hote = if proxy { "127.0.0.1" } else { "0.0.0.0" };
     let dossier_app = std::env::var("PANKI_APP").unwrap_or_else(|_| "..".into());
     let base = std::env::var("PANKI_BASE").unwrap_or_else(|_| "panki.db".into());
 
@@ -601,7 +718,7 @@ async fn main() {
     // écoute : l'adresse imposée, sinon le premier port libre entre 8080 et 8099
     let candidates: Vec<String> = match &adresse_imposee {
         Some(a) => vec![a.clone()],
-        None => (8080..8100).map(|p| format!("0.0.0.0:{p}")).collect(),
+        None => (8080..8100).map(|p| format!("{hote}:{p}")).collect(),
     };
     let mut ecoute = None;
     for a in &candidates {
@@ -616,7 +733,10 @@ async fn main() {
     };
     let port = ecoute.local_addr().map(|a| a.port()).unwrap_or(0);
 
-    let app = Arc::new(App { db: Mutex::new(db), admin: admin.clone(), categories, envois: Mutex::new(HashMap::new()) });
+    let app = Arc::new(App {
+        db: Mutex::new(db), admin: admin.clone(), categories, envois: Mutex::new(HashMap::new()),
+        echecs_admin: Mutex::new(HashMap::new()), proxy, hsts, dossier_app: std::path::PathBuf::from(&dossier_app),
+    });
     if std::env::var("PANKI_SANS_PRIX").is_err() {
         tokio::spawn(boucle_prix(app.clone()));
     }
@@ -628,20 +748,23 @@ async fn main() {
         .route("/api/prix", get(prix))
         .route("/api/releves", get(liste_releves))
         .route("/admin", get(page_admin))
+        .route("/admin.js", get(script_admin))
         .route("/api/admin/recettes", get(admin_liste))
         .route("/api/admin/recettes/{id}/{action}", post(admin_action))
         .route("/api/admin/prix", post(admin_maj_prix))
-        // ne jamais servir le dossier du serveur (base de données, code)
-        .route("/serveur", axum::routing::any(introuvable))
-        .route("/serveur/{*reste}", axum::routing::any(introuvable))
+        // tout le reste : uniquement les fichiers de l'appli listés dans FICHIERS_APP
+        .fallback(get(fichier_app))
+        .layer(middleware::from_fn_with_state(app.clone(), entetes_securite))
         .with_state(app)
-        .fallback_service(ServeDir::new(&dossier_app))
         .layer(DefaultBodyLimit::max(64 * 1024))
-        .layer(CorsLayer::permissive());
+        .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(20)));
 
     println!();
     println!("  Panki Popote   : http://localhost:{port}");
     println!("  Administration : http://localhost:{port}/admin   (jeton : {admin})");
+    if proxy {
+        println!("  Mode proxy : écoute sur 127.0.0.1 uniquement, IP lue dans X-Forwarded-For{}", if hsts { ", HSTS activé" } else { "" });
+    }
     println!();
     axum::serve(ecoute, routes.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
 }

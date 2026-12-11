@@ -1,0 +1,7 @@
+# /etc/systemd/system/panki-sauvegarde.service
+[Unit]
+Description=Sauvegarde de la base Panki Popote
+
+[Service]
+Type=oneshot
+ExecStart=/opt/panki-popote/deploiement/sauvegarde.sh
