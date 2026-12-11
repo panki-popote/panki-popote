@@ -5,3 +5,4 @@ serveur/panki.db*
 *.db
 # Notes personnelles
 transcription_carnet.md
+adminserveur.bat
