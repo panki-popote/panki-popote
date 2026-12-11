@@ -1,0 +1,976 @@
+// Panki Popote — application de menus de la semaine (bio / conventionnel / mixte)
+"use strict";
+
+const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+const NOMS_MOIS = ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"];
+const MOIS_COURTS = ["janv","févr","mars","avr","mai","juin","juil","août","sept","oct","nov","déc"];
+const RAYONS = ["Fruits et légumes","Boucherie","Poissonnerie","Frais","Épicerie","Boulangerie","Surgelés","Autre"];
+const CATEGORIES = {
+  plat: "Plats du quotidien", occasion: "Plats de fête", entree: "Entrées et apéro",
+  pain: "Pains et viennoiseries", dessert: "Desserts et douceurs", sauce: "Sauces et condiments", base: "Fait maison",
+};
+const categorie = r => r.categorie || "plat";
+const MODES = {
+  conv:   { nom: "Conventionnel", aide: "Tout en conventionnel : le moins cher." },
+  bio:    { nom: "Tout bio", aide: "Tous les ingrédients en bio." },
+  mixte:  { nom: "Mixte", aide: "Tu choisis ingrédient par ingrédient (dans l'onglet Courses)." },
+  budget: { nom: "Budget d'abord", aide: "Le maximum de bio qui rentre dans ton budget, en commençant par les produits où le bio compte le plus (œufs, fruits, légumes, poulet…)." },
+};
+
+// ---------- Stockage local ----------
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem("panki." + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("panki." + k, JSON.stringify(v)); } catch (e) {} },
+};
+
+const state = {
+  reglages: Object.assign(
+    { personnes: 4, jours: 7, repas: ["soir"], budget: 60, mode: "budget", mois: new Date().getMonth() + 1,
+      regime: "omni", sansPorc: false, casher: false, maxCarnes: 3, accueilFait: false },
+    LS.get("reglages", {})
+  ),
+  gouts: LS.get("gouts", {}),            // id ingrédient -> 1 (j'aime) | -1 (je n'en veux pas)
+  bioChoisis: new Set(LS.get("bioChoisis", ["oeufs", "pommes_de_terre", "carottes", "tomates", "salade", "pommes", "epinards", "poulet"])),
+  prix: LS.get("prix", {}),
+  mesIngredients: LS.get("mesIngredients", []),
+  mesRecettes: LS.get("mesRecettes", []),
+  plan: LS.get("plan", null),
+  achetes: new Set(LS.get("achetes", [])),
+  recherche: "",
+  // serveur Panki Popote : même adresse que l'appli quand elle est servie en http
+  serveur: LS.get("serveur", location.protocol.startsWith("http") ? location.origin : ""),
+  partagees: LS.get("partagees", { recettes: [], ingredients: [] }),
+  prixServeur: LS.get("prixServeur", null),
+  envois: LS.get("envois", {}),          // id recette maison -> { id serveur, date }
+  regions: LS.get("regions", []),
+  etatServeur: "",
+};
+if (!state.reglages.region) state.reglages.region = "france";
+if (!state.reglages.echelle) state.reglages.echelle = "france";   // "5".."100" (km) | "region" | "france"
+// state.reglages.zone = { label, lat, lon, cp } : ville choisie ou position
+if (state.reglages.vegeSeulement) { state.reglages.regime = "vege"; delete state.reglages.vegeSeulement; }
+
+function sauver() {
+  LS.set("reglages", state.reglages);
+  LS.set("bioChoisis", [...state.bioChoisis]);
+  LS.set("gouts", state.gouts);
+  LS.set("prix", state.prix);
+  LS.set("mesIngredients", state.mesIngredients);
+  LS.set("mesRecettes", state.mesRecettes);
+  LS.set("plan", state.plan);
+  LS.set("achetes", [...state.achetes]);
+  LS.set("serveur", state.serveur);
+  LS.set("partagees", state.partagees);
+  LS.set("prixServeur", state.prixServeur);
+  LS.set("envois", state.envois);
+  LS.set("regions", state.regions);
+}
+
+// ---------- Outils ----------
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const euros = n => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
+const $ = sel => document.querySelector(sel);
+const melanger = a => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+const slug = s => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+
+function toast(msg) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2200);
+}
+
+function formatQte(q, unite) {
+  if (unite === "kg") return q < 1 ? Math.round(q * 1000 / 10) * 10 + " g" : (Math.round(q * 100) / 100).toLocaleString("fr-FR") + " kg";
+  if (unite === "L") return q < 1 ? Math.round(q * 100) + " cl" : (Math.round(q * 100) / 100).toLocaleString("fr-FR") + " L";
+  const n = Math.ceil(q - 0.001);
+  return n + (n > 1 ? " pièces" : " pièce");
+}
+
+// ---------- Données ----------
+function ingredients() {
+  const m = new Map();
+  const partages = state.partagees.ingredients.filter(i => !INGREDIENTS.some(b => b.id === i.id) && !state.mesIngredients.some(b => b.id === i.id));
+  for (const i of [...INGREDIENTS, ...state.mesIngredients, ...partages]) {
+    // priorité : prix corrigé à la main > serveur Panki Popote > Open Prices (navigateur ou script) > estimation
+    const p = state.prix[i.id] || {};
+    const manuel = p.source === "toi" || (p.source == null && (p.conv != null || p.bio != null));
+    const srv = (state.prixServeur && state.prixServeur.prix[i.id]) || {};
+    const op = (typeof PRIX_OPENPRICES !== "undefined" && PRIX_OPENPRICES.prix[i.id]) || {};
+    const loc = manuel ? {} : p;
+    const pick = k => (manuel ? p[k] : undefined) ?? srv[k] ?? loc[k] ?? op[k] ?? i[k];
+    const viaOP = srv.conv != null || srv.bio != null || loc.conv != null || loc.bio != null || op.conv != null || op.bio != null;
+    m.set(i.id, Object.assign({}, i, {
+      conv: pick("conv"), bio: pick("bio"),
+      source: manuel ? "toi" : (viaOP ? "openprices" : "estimation"),
+      releves: (!manuel && (srv.releves || loc.releves || op.releves)) || null,
+      echelle: srv.echelle || null,
+      perso: state.mesIngredients.includes(i), partage: partages.includes(i) }));
+  }
+  return m;
+}
+function recettes() {
+  const miennes = new Set(Object.values(state.envois).map(e => e.id)); // évite les doublons avec mes propres partages
+  return [...RECETTES.map(r => Object.assign({ perso: false }, r)),
+          ...state.mesRecettes.map(r => Object.assign({ perso: true }, r)),
+          ...state.partagees.recettes.filter(r => !miennes.has(r.id)).map(r => Object.assign({ perso: false, partagee: true }, r))];
+}
+function recette(id) { return recettes().find(r => r.id === id); }
+
+function besoinsRecette(r, besoins = new Map()) {
+  const f = state.reglages.personnes / r.portions;
+  for (const [id, q] of r.ingr) besoins.set(id, (besoins.get(id) || 0) + q * f);
+  return besoins;
+}
+function besoinsPlan(plan) {
+  const b = new Map();
+  for (const slot of plan || []) { const r = recette(slot.recette); if (r) besoinsRecette(r, b); }
+  return b;
+}
+function cout(besoins, bioSet, ing = ingredients()) {
+  let t = 0;
+  for (const [id, q] of besoins) { const i = ing.get(id); if (i) t += q * (bioSet.has(id) ? i.bio : i.conv); }
+  return t;
+}
+const tousIds = besoins => new Set(besoins.keys());
+
+// Ensemble des ingrédients achetés en bio, selon le mode choisi
+function bioEffectif(besoins, mode = state.reglages.mode) {
+  if (mode === "conv") return new Set();
+  if (mode === "bio") return tousIds(besoins);
+  if (mode === "mixte") return new Set([...besoins.keys()].filter(id => state.bioChoisis.has(id)));
+  // budget d'abord
+  const ing = ingredients();
+  let total = cout(besoins, new Set(), ing);
+  const choix = new Set();
+  const candidats = [...besoins.entries()]
+    .map(([id, q]) => { const i = ing.get(id); return { id, prio: i ? i.prio : 1, surcout: i ? q * (i.bio - i.conv) : 0 }; })
+    .sort((a, b) => b.prio - a.prio || a.surcout - b.surcout);
+  for (const c of candidats) {
+    if (total + c.surcout <= state.reglages.budget) { choix.add(c.id); total += c.surcout; }
+  }
+  return choix;
+}
+
+// ---------- Régimes et goûts ----------
+const REGIMES = {
+  omni:   { nom: "Je mange de tout", aide: "Viande, poisson, végétarien : tout est proposé." },
+  flexi:  { nom: "Flexitarien", aide: "Surtout végétarien, avec un nombre limité de repas avec viande ou poisson." },
+  pesce:  { nom: "Pescétarien", aide: "Pas de viande, mais du poisson." },
+  vege:   { nom: "Végétarien", aide: "Ni viande ni poisson. Œufs et produits laitiers acceptés." },
+  vegan:  { nom: "Vegan", aide: "Aucun produit d'origine animale." },
+};
+const TYPES_NOMS = { vegetal: "végétal", oeuf: "œuf", laitier: "laitier", poisson: "poisson", viande: "viande", porc: "porc" };
+function typesRecette(r, ing = ingredients()) {
+  return new Set(r.ingr.map(([id]) => (ing.get(id) || {}).type || "inconnu"));
+}
+// vegan | vege | pesce | carne
+function regimeRecette(r, ing) {
+  const t = typesRecette(r, ing);
+  if (t.has("viande") || t.has("porc")) return "carne";
+  if (t.has("poisson")) return "pesce";
+  if (t.has("inconnu")) return "vege-?";
+  return [...t].every(x => x === "vegetal") ? "vegan" : "vege";
+}
+const estCarnee = (r, ing) => ["carne", "pesce"].includes(regimeRecette(r, ing));
+function compatible(r, ing = ingredients()) {
+  const R = state.reglages, t = typesRecette(r, ing), reg = regimeRecette(r, ing);
+  if (R.regime === "vegan" && reg !== "vegan") return false;
+  if (R.regime === "vege" && !["vegan", "vege"].includes(reg)) return false;
+  if (R.regime === "pesce" && reg === "carne") return false;
+  if ((R.sansPorc || R.casher) && t.has("porc")) return false;
+  if (R.casher && t.has("viande") && t.has("laitier")) return false; // pas de viande avec du lait
+  if (r.ingr.some(([id]) => state.gouts[id] === -1)) return false;
+  return true;
+}
+function badgesRegime(r) {
+  if (!r.ingr || !r.ingr.length) return r.carnet ? '<span class="badge carnet">carnet</span>' : "";
+  const reg = regimeRecette(r);
+  const carnet = r.carnet ? '<span class="badge carnet">carnet</span>' : "";
+  return carnet + (reg === "vegan" ? '<span class="badge vegan">vegan</span>' : reg === "vege" ? '<span class="badge vege">végé</span>' : "");
+}
+// poids d'une recette selon les ingrédients aimés
+const poids = r => 1 + 2 * r.ingr.filter(([id]) => state.gouts[id] === 1).length;
+// tirage pondéré (les recettes avec des ingrédients aimés sortent plus souvent)
+const melangerPondere = a => a.map(r => ({ r, k: Math.pow(Math.random(), 1 / poids(r)) })).sort((x, y) => y.k - x.k).map(x => x.r);
+
+// ---------- Génération du menu ----------
+function poolRecettes(saisonStricte = false) {
+  const ing = ingredients(), mois = state.reglages.mois;
+  const ok = recettes().filter(r => categorie(r) === "plat" && compatible(r, ing));
+  const saison = ok.filter(r => !r.mois || r.mois.includes(mois));
+  // si trop peu de recettes de saison, on complète avec les autres
+  return saisonStricte || saison.length >= Math.min(7, ok.length) ? saison : ok;
+}
+const limiteCarnes = () => state.reglages.regime === "flexi" ? Math.max(0, +state.reglages.maxCarnes || 0) : Infinity;
+function creneaux() {
+  const s = [];
+  for (let j = 0; j < state.reglages.jours; j++) for (const m of ["midi", "soir"]) if (state.reglages.repas.includes(m)) s.push({ jour: j, moment: m });
+  return s;
+}
+function coutPourBudget(plan) {
+  const b = besoinsPlan(plan);
+  const mode = state.reglages.mode;
+  // En mode "budget d'abord", on vérifie d'abord que la version conventionnelle rentre
+  return cout(b, mode === "budget" ? new Set() : bioEffectif(b, mode));
+}
+function tirerPlan(pool, slots) {
+  const ing = ingredients(), limite = limiteCarnes();
+  let file = melangerPondere(pool);
+  const plan = [];
+  let carnes = 0;
+  for (const s of slots) {
+    const accepte = r => (carnes < limite || !estCarnee(r, ing)) && !(plan.length && plan[plan.length - 1].recette === r.id);
+    if (!file.some(accepte)) file = melangerPondere(pool);
+    let k = file.findIndex(accepte);
+    if (k < 0) k = file.findIndex(r => carnes < limite || !estCarnee(r, ing));
+    if (k < 0) k = 0;
+    const r = file.splice(k, 1)[0];
+    if (estCarnee(r, ing)) carnes++;
+    plan.push({ jour: s.jour, moment: s.moment, recette: r.id });
+  }
+  return plan;
+}
+function generer() {
+  const pool = poolRecettes(), slots = creneaux();
+  if (!slots.length) { toast("Choisis au moins un repas (midi ou soir) dans les réglages."); return; }
+  if (!pool.length) { toast("Aucune recette ne correspond à ton régime et tes goûts : assouplis-les dans les Réglages."); return; }
+  let meilleur = null, meilleurCout = Infinity;
+  for (let essai = 0; essai < 400; essai++) {
+    const p = tirerPlan(pool, slots);
+    const c = coutPourBudget(p);
+    if (c <= state.reglages.budget) { meilleur = p; meilleurCout = c; break; }
+    if (c < meilleurCout) { meilleur = p; meilleurCout = c; }
+  }
+  state.plan = meilleur;
+  state.achetes.clear();
+  sauver(); rendreTout();
+  if (meilleurCout > state.reglages.budget) toast("Impossible de tenir le budget : voici le menu le moins cher trouvé.");
+}
+function remplacer(index) {
+  const ing = ingredients();
+  const carnesAilleurs = state.plan.filter((s, i) => i !== index && recette(s.recette) && estCarnee(recette(s.recette), ing)).length;
+  const pool = poolRecettes().filter(r => carnesAilleurs < limiteCarnes() || !estCarnee(r, ing));
+  const utilisees = new Set(state.plan.map(s => s.recette));
+  let choix = pool.filter(r => !utilisees.has(r.id));
+  if (!choix.length) choix = pool.filter(r => r.id !== state.plan[index].recette);
+  if (!choix.length) return;
+  state.plan[index].recette = choix[Math.floor(Math.random() * choix.length)].id;
+  sauver(); rendreTout();
+}
+
+// ---------- Rendu : Semaine ----------
+function calculsSemaine() {
+  const ing = ingredients();
+  const b = besoinsPlan(state.plan);
+  const bioSet = bioEffectif(b);
+  const total = cout(b, bioSet, ing), totalConv = cout(b, new Set(), ing), totalBio = cout(b, tousIds(b), ing);
+  const partBio = total > 0 ? Math.round(100 * [...b].filter(([id]) => bioSet.has(id)).reduce((s, [id, q]) => s + q * ing.get(id).bio, 0) / total) : 0;
+  return { ing, b, bioSet, total, totalConv, totalBio, partBio };
+}
+
+// Haut de la carte : totaux + barre (prix global, repères conv/bio, ligne du budget)
+function htmlResHaut(c) {
+  const R = state.reglages, max = state.echelleJauge || 100;
+  const pc = v => Math.max(0, Math.min(100, 100 * v / max)).toFixed(2) + "%";
+  const depasse = c.total > R.budget;
+  return `<div class="totaux">
+      <div class="principal"><strong>${euros(c.total)}</strong><span>ta semaine (${c.partBio} % bio)</span></div>
+      <div><strong>${euros(c.totalConv)}</strong><span>tout conventionnel</span></div>
+      <div><strong>${euros(c.totalBio)}</strong><span>tout bio</span></div>
+    </div>
+    <div class="jauge2 ${depasse ? "depasse" : ""}">
+      <div class="remplissage" style="width:${pc(c.total)}"><span>${euros(c.total)}</span></div>
+      <div class="repere" style="left:${pc(c.totalConv)}" title="tout conventionnel"><i>conv.</i></div>
+      <div class="repere" style="left:${pc(c.totalBio)}" title="tout bio"><i>bio</i></div>
+      <div class="ligne-budget" style="left:${pc(R.budget)}"></div>
+    </div>`;
+}
+
+function htmlResBas(c) {
+  const R = state.reglages;
+  let html = `<p class="aide resume">Budget : <strong>${euros(R.budget)}</strong> ${c.total > R.budget ? `· <span class="rouge">dépassé de ${euros(c.total - R.budget)}</span>` : `· reste ${euros(R.budget - c.total)}`}
+    · ${euros(c.total / Math.max(1, state.plan.length) / R.personnes)} par repas et par personne</p>`;
+  return html;
+}
+
+function htmlJours(c) {
+  const R = state.reglages;
+  let html = "";
+  for (let j = 0; j < R.jours; j++) {
+    const slots = state.plan.map((s, i) => ({ s, i })).filter(x => x.s.jour === j);
+    if (!slots.length) continue;
+    html += `<div class="jour"><div class="jour-titre">${JOURS[j % 7]}</div>`;
+    for (const { s, i } of slots) {
+      const r = recette(s.recette);
+      if (!r) continue;
+      const cr = cout(besoinsRecette(r), c.bioSet, c.ing);
+      html += `<div class="repas"><span class="moment">${s.moment}</span>
+        <span class="nom" data-voir="${esc(r.id)}">${esc(r.nom)}${badgesRegime(r)}${r.perso ? '<span class="badge perso">maison</span>' : ""}${r.partagee ? '<span class="badge partagee">partagée</span>' : ""}</span>
+        <span class="prix">${euros(cr)}</span>
+        <button class="icone" title="Changer ce repas" data-remplacer="${i}">🔄</button></div>`;
+    }
+    html += `</div>`;
+  }
+  return html;
+}
+
+function curseur(cle, libelle, min, max, pas, valeur, unite = "") {
+  return `<label class="curseur"><span>${libelle} <strong id="val-${cle}">${valeur}${unite}</strong></span>
+    <input type="range" data-curseur="${cle}" min="${min}" max="${max}" step="${pas}" value="${valeur}"></label>`;
+}
+
+function rendreSemaine() {
+  const el = $("#semaine");
+  const R = state.reglages;
+  const modesHtml = Object.entries(MODES).map(([k, m]) =>
+    `<button data-mode="${k}" class="${R.mode === k ? "actif" : ""}">${m.nom}</button>`).join("");
+
+  let html = `<div class="carte">
+    <h2>Bio ou pas bio ?</h2>
+    <div class="modes">${modesHtml}</div>
+    <p class="aide">${MODES[R.mode].aide}</p>`;
+
+  if (!state.plan || !state.plan.length) {
+    html += `</div><div class="carte vide"><p>Aucun menu pour l'instant.</p>
+      <p class="aide">${R.personnes} personnes · ${R.jours} jours · ${R.repas.join(" + ")} · budget ${euros(R.budget)}</p>
+      <button class="btn" data-action="generer">Générer ma semaine</button></div>`;
+    el.innerHTML = html; return;
+  }
+
+  const c = calculsSemaine();
+  // échelle de la barre : un peu au-dessus du plus grand des montants (fixée pendant qu'on fait glisser)
+  state.echelleJauge = Math.max(20, Math.ceil(Math.max(c.totalBio, R.budget, c.total) * 1.2 / 10) * 10);
+
+  html += `<div id="res-haut">${htmlResHaut(c)}</div>
+    <input type="range" class="curseur-budget" data-curseur="budget" min="0" max="${state.echelleJauge}" step="1" value="${Math.min(R.budget, state.echelleJauge)}" aria-label="Budget de la semaine">
+    <p class="aide centre">↑ fais glisser pour placer ta limite de budget</p>
+    <div id="res-bas">${htmlResBas(c)}</div>
+    <div class="curseurs">
+      ${curseur("personnes", "Personnes", 1, 10, 1, R.personnes)}
+      ${curseur("jours", "Jours", 1, 7, 1, R.jours)}
+      ${R.regime === "flexi" ? curseur("maxCarnes", "Repas avec viande / poisson", 0, 14, 1, R.maxCarnes) : ""}
+    </div>
+    <div class="btns"><button class="btn" data-action="generer">🔀 Nouvelle semaine</button>
+    <button class="btn secondaire" data-onglet-lien="courses">🛒 Liste de courses</button></div>
+  </div><div id="jours">${htmlJours(c)}</div>
+  <p class="lien-soutien"><button class="lien" data-onglet-lien="projet">♥ Panki Popote est gratuit grâce aux dons · Soutenir</button></p>`;
+  el.innerHTML = html;
+}
+
+// Mise à jour en direct pendant qu'on fait glisser un curseur (sans recréer les curseurs)
+function majDirect() {
+  if (!state.plan || !state.plan.length) return;
+  const c = calculsSemaine();
+  $("#res-haut").innerHTML = htmlResHaut(c);
+  $("#res-bas").innerHTML = htmlResBas(c);
+  $("#jours").innerHTML = htmlJours(c);
+}
+
+// ---------- Rendu : Courses ----------
+function rendreCourses() {
+  const el = $("#courses");
+  if (!state.plan || !state.plan.length) { el.innerHTML = `<div class="carte vide">Génère d'abord un menu dans l'onglet Semaine.</div>`; return; }
+  const ing = ingredients();
+  const b = besoinsPlan(state.plan);
+  const bioSet = bioEffectif(b);
+  const mixte = state.reglages.mode === "mixte";
+  const parRayon = {};
+  for (const [id, q] of b) {
+    const i = ing.get(id); if (!i) continue;
+    (parRayon[i.rayon] = parRayon[i.rayon] || []).push({ i, q });
+  }
+  let html = `<div class="carte"><h2>Liste de courses</h2>
+    <p class="aide">Mode : <strong>${MODES[state.reglages.mode].nom}</strong>. ${mixte ? "Clique sur « bio » pour choisir chaque ingrédient." : "Passe en mode Mixte pour choisir ingrédient par ingrédient."}</p>
+    <p class="aide">Les prix sont proportionnels aux quantités utilisées (les placards ne sont pas déduits).</p>
+    <div class="btns"><button class="btn secondaire petit" data-action="copier">📋 Copier la liste</button></div></div>`;
+  let total = 0;
+  const ordre = Object.keys(parRayon).sort((a, b) => (RAYONS.indexOf(a) + 99) % 99 - (RAYONS.indexOf(b) + 99) % 99);
+  for (const rayon of ordre) {
+    html += `<div class="carte"><h3>${esc(rayon)}</h3>`;
+    for (const { i, q } of parRayon[rayon].sort((a, b) => a.i.nom.localeCompare(b.i.nom))) {
+      const estBio = bioSet.has(i.id);
+      const p = q * (estBio ? i.bio : i.conv); total += p;
+      html += `<div class="ligne-course ${state.achetes.has(i.id) ? "achete" : ""}">
+        <input type="checkbox" data-achete="${esc(i.id)}" ${state.achetes.has(i.id) ? "checked" : ""}>
+        <span class="nom">${esc(i.nom)}</span>
+        <button class="bascule-bio ${estBio ? "on" : ""}" data-bio="${esc(i.id)}" ${mixte ? "" : "disabled"}>bio</button>
+        <span class="qte">${formatQte(q, i.unite)}</span>
+        <span class="prix">${euros(p)}</span></div>`;
+    }
+    html += `</div>`;
+  }
+  html += `<div class="carte"><strong>Total estimé : ${euros(total)}</strong></div><div class="carte">${blocTicket()}</div>`;
+  el.innerHTML = html;
+}
+
+function texteListe() {
+  const ing = ingredients(), b = besoinsPlan(state.plan), bioSet = bioEffectif(b);
+  const lignes = [];
+  for (const [id, q] of b) { const i = ing.get(id); if (i) lignes.push(`- ${i.nom}${bioSet.has(id) ? " (bio)" : ""} : ${formatQte(q, i.unite)}`); }
+  const op = [...b.keys()].some(id => ing.get(id) && ing.get(id).source === "openprices");
+  return "Courses Panki Popote\n" + lignes.sort().join("\n") + (op ? "\n\nPrix : Open Prices / Open Food Facts (ODbL)" : "");
+}
+
+// ---------- Rendu : Recettes ----------
+function rendreRecettes() {
+  const el = $("#recettes");
+  const q = state.recherche.toLowerCase();
+  const cat = state.filtreCat || "tout";
+  const toutes = recettes();
+  const liste = toutes.filter(r => (!q || r.nom.toLowerCase().includes(q)) && (cat === "tout" || categorie(r) === cat))
+    .sort((a, b) => a.nom.localeCompare(b.nom));
+  const mois = state.reglages.mois;
+  const puces = [["tout", "Toutes"], ...Object.entries(CATEGORIES)].map(([k, n]) => {
+    const nb = k === "tout" ? toutes.length : toutes.filter(r => categorie(r) === k).length;
+    return nb ? `<button class="puce ${cat === k ? "actif" : ""}" data-filtre-cat="${k}">${n} <small>${nb}</small></button>` : "";
+  }).join("");
+  let html = `<div class="carte"><h2>Recettes (${toutes.length})</h2>
+    <input type="text" id="recherche" placeholder="Rechercher une recette…" value="${esc(state.recherche)}">
+    <div class="puces">${puces}</div>
+    <p class="aide">Seuls les plats du quotidien sont proposés dans les menus de la semaine.</p>
+    <div class="btns"><button class="btn" data-action="ajouter-recette">➕ Ajouter une recette</button></div></div>
+    <div class="liste-recettes">`;
+  for (const r of liste) {
+    const saison = !r.mois || r.mois.includes(mois);
+    html += `<div class="item" data-voir="${esc(r.id)}"><span class="nom">${esc(r.nom)}
+      ${badgesRegime(r)}${r.perso ? '<span class="badge perso">maison</span>' : ""}${r.partagee ? '<span class="badge partagee">partagée</span>' : ""}${saison ? "" : '<span class="badge">hors saison</span>'}</span>
+      <small>${r.temps ? dureeTexte(r.temps) : ""}</small></div>`;
+  }
+  if (!liste.length) html += `<div class="vide">Aucune recette trouvée.</div>`;
+  el.innerHTML = html + `</div>`;
+  const champ = $("#recherche");
+  champ.oninput = () => { state.recherche = champ.value; rendreRecettes(); const c = $("#recherche"); c.focus(); c.setSelectionRange(c.value.length, c.value.length); };
+}
+
+function voirRecette(id) {
+  const r = recette(id); if (!r) return;
+  const ing = ingredients();
+  const chiffree = r.ingr && r.ingr.length > 0;
+  const moisTxt = !r.mois || r.mois.length === 12 ? "toute l'année" : r.mois.map(m => MOIS_COURTS[m - 1]).join(", ");
+  let entete = `<p class="aide">${esc(CATEGORIES[categorie(r)] || "")}${r.temps ? " · " + dureeTexte(r.temps) : ""} · saison : ${moisTxt}${r.carnet ? " · recette du carnet" : ""}</p>`;
+  let ingHtml = "";
+  if (chiffree) {
+    const f = state.reglages.personnes / r.portions;
+    const b = besoinsRecette(r);
+    const c = cout(b, new Set(), ing), cb = cout(b, tousIds(b), ing);
+    entete += `<p class="aide">Pour ${state.reglages.personnes} personnes · coût : ${euros(c)} en conventionnel, ${euros(cb)} tout bio</p>`;
+    ingHtml = `<h3>Ingrédients</h3><ul>${r.ingr.map(([id, q]) => { const i = ing.get(id); return `<li>${i ? esc(i.nom) : esc(id)} : ${i ? formatQte(q * f, i.unite) : q}</li>`; }).join("")}</ul>`;
+  } else if (r.lignes) {
+    ingHtml = `<h3>Ingrédients</h3><ul>${r.lignes.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`;
+  }
+  if (r.extras && r.extras.length) ingHtml += `<p class="aide"><strong>Du placard :</strong> ${r.extras.map(esc).join(" · ")}</p>`;
+  ouvrirModale(`<h2>${esc(r.nom)}</h2>${entete}${ingHtml}
+    <h3>Préparation</h3><ol class="etapes">${(r.etapes || []).map(e => `<li>${esc(e)}</li>`).join("")}</ol>
+    ${r.note ? `<p class="aide">ℹ️ ${esc(r.note)}</p>` : ""}
+    ${r.perso ? `<div class="btns">${boutonPartage(r)}<button class="btn secondaire" data-modifier-recette="${esc(r.id)}">✏️ Modifier</button><button class="btn danger" data-supprimer-recette="${esc(r.id)}">Supprimer</button></div>` : ""}
+    ${r.partagee ? `<p class="aide">Recette partagée par un utilisateur de Panki Popote.</p>` : ""}`);
+}
+
+const dureeTexte = m => m >= 120 ? `${Math.floor(m / 60)} h${m % 60 ? " " + (m % 60) : ""}` : m + " min";
+
+// ---------- Formulaire recette (ajout / modification) ----------
+function formulaireRecette(id) {
+  const r = id ? state.mesRecettes.find(x => x.id === id) : null;
+  const ing = [...ingredients().values()].sort((a, b) => a.nom.localeCompare(b.nom));
+  const options = sel => `<option value="">— choisir —</option>` + ing.map(i => `<option value="${esc(i.id)}" ${i.id === sel ? "selected" : ""}>${esc(i.nom)} (${i.unite})</option>`).join("") + `<option value="__nouveau">➕ Nouvel ingrédient…</option>`;
+  const lignes = (r ? r.ingr : [["", ""], ["", ""], ["", ""]]).map(([iid, q]) => ligneIngr(options(iid), q)).join("");
+  const moisSel = r ? r.mois : TOUTE_ANNEE;
+  ouvrirModale(`<h2>${r ? "Modifier" : "Ajouter"} une recette</h2>
+    <label>Nom de la recette</label><input type="text" id="f-nom" value="${esc(r ? r.nom : "")}">
+    <div class="rangee"><div><label>Pour combien de personnes</label><input type="number" id="f-portions" min="1" value="${r ? r.portions : 4}"></div>
+    <div><label>Temps (min)</label><input type="number" id="f-temps" min="0" value="${r ? r.temps : 30}"></div></div>
+    <label>Type de recette</label><select id="f-cat">${Object.entries(CATEGORIES).map(([k, n]) => `<option value="${k}" ${(r ? categorie(r) : "plat") === k ? "selected" : ""}>${n}</option>`).join("")}</select>
+    <p class="aide">Végétarien, vegan, sans porc : c'est calculé tout seul à partir des ingrédients. Seuls les plats du quotidien entrent dans les menus.</p>
+    <label>Saison (mois où la recette est proposée)</label>
+    <div class="mois-grille">${MOIS_COURTS.map((m, k) => `<label><input type="checkbox" class="f-mois" value="${k + 1}" ${moisSel.includes(k + 1) ? "checked" : ""}>${m}</label>`).join("")}</div>
+    <label>Ingrédients (quantité dans l'unité indiquée : kg, L ou pièces — ex. 0,3 pour 300 g)</label>
+    <div id="f-ingr">${lignes}</div>
+    <button class="btn secondaire petit" data-action="ligne-ingr">+ ligne</button>
+    <label>Étapes (une par ligne)</label><textarea id="f-etapes">${esc(r ? (r.etapes || []).join("\n") : "")}</textarea>
+    <div class="btns"><button class="btn" data-enregistrer-recette="${esc(r ? r.id : "")}">Enregistrer</button></div>`);
+  formulaireRecette.options = options;
+}
+function ligneIngr(opts, q = "") {
+  return `<div class="rangee f-ligne" style="margin-bottom:6px"><select class="f-ing">${opts}</select><input type="number" class="f-qte" step="0.01" min="0" placeholder="quantité" value="${esc(q)}" style="max-width:110px"></div>`;
+}
+function enregistrerRecette(ancienId) {
+  const nom = $("#f-nom").value.trim();
+  if (!nom) { toast("Donne un nom à la recette."); return; }
+  const ingr = [...document.querySelectorAll(".f-ligne")].map(l => [l.querySelector(".f-ing").value, parseFloat(String(l.querySelector(".f-qte").value).replace(",", "."))])
+    .filter(([id, q]) => id && id !== "__nouveau" && q > 0);
+  if (!ingr.length) { toast("Ajoute au moins un ingrédient avec sa quantité."); return; }
+  const mois = [...document.querySelectorAll(".f-mois:checked")].map(c => +c.value);
+  let id = ancienId;
+  if (!id) { id = "perso_" + slug(nom); let n = 2; while (recette(id)) id = "perso_" + slug(nom) + "_" + n++; }
+  const r = { id, nom, portions: Math.max(1, +$("#f-portions").value || 4), temps: +$("#f-temps").value || 0,
+    mois: mois.length ? mois : TOUTE_ANNEE, vege: false, categorie: $("#f-cat").value, ingr,
+    etapes: $("#f-etapes").value.split("\n").map(s => s.trim()).filter(Boolean) };
+  const k = state.mesRecettes.findIndex(x => x.id === id);
+  r.vege = ["vegan", "vege"].includes(regimeRecette(r));
+  if (k >= 0) state.mesRecettes[k] = r; else state.mesRecettes.push(r);
+  sauver(); fermerModale(); rendreTout(); toast("Recette enregistrée ✔");
+}
+
+function nouvelIngredient(selectCible) {
+  const nom = prompt("Nom du nouvel ingrédient ?");
+  if (!nom) { selectCible.value = ""; return; }
+  const unite = (prompt("Unité : kg, L ou pièce ?", "kg") || "kg").trim();
+  const conv = parseFloat(String(prompt(`Prix conventionnel par ${unite} (€) ?`, "3") || "0").replace(",", ".")) || 0;
+  const bio = parseFloat(String(prompt(`Prix bio par ${unite} (€) ?`, (conv * 1.6).toFixed(2)) || "0").replace(",", ".")) || conv;
+  const choixType = (prompt("C'est quel type de produit ?\n1 = végétal\n2 = œuf\n3 = laitier (lait, fromage…)\n4 = poisson\n5 = viande (hors porc)\n6 = porc", "1") || "1").trim();
+  const type = ["vegetal", "oeuf", "laitier", "poisson", "viande", "porc"][(parseInt(choixType) || 1) - 1] || "vegetal";
+  let id = slug(nom); let n = 2; while (ingredients().has(id)) id = slug(nom) + "_" + n++;
+  state.mesIngredients.push({ id, nom: nom.trim(), unite: ["kg", "L", "pièce"].includes(unite) ? unite : "kg", conv, bio, rayon: "Autre", prio: 2, type });
+  sauver();
+  // rafraîchir toutes les listes déroulantes du formulaire
+  document.querySelectorAll(".f-ing").forEach(s => { const v = s === selectCible ? id : s.value; s.innerHTML = formulaireRecette.options(v); });
+}
+
+// ---------- Rendu : Ingrédients ----------
+function rendreIngredients() {
+  const el = $("#ingredients");
+  const liste = [...ingredients().values()].sort((a, b) => a.rayon.localeCompare(b.rayon) || a.nom.localeCompare(b.nom));
+  let html = `<div class="carte"><h2>Ingrédients et prix</h2>
+    <p class="aide">Prix au kg, au litre ou à la pièce. Tu peux les corriger à la main.</p>
+    <p class="aide">Les fruits et légumes peuvent être mis à jour avec <strong>Open Prices</strong> : des prix relevés en magasin par des particuliers (base libre d'Open Food Facts, sans lien avec les enseignes).</p>
+    ${state.prixServeur ? `<p class="aide">Prix reçus du serveur Panki Popote le ${esc(state.prixServeur.date || "?")} · zone : ${esc(descriptionZone())}. Clique sur « Open Prices » pour voir les relevés magasin par magasin.</p>`
+      : `<div class="btns"><button class="btn secondaire" data-action="openprices">🔄 Mettre à jour avec Open Prices</button></div>`}
+    <p class="aide" id="op-etat"></p>
+    ${blocTicket()}
+    <table><tr><th>Ingrédient</th><th>Conv.</th><th>Bio</th><th>Source</th></tr>`;
+  for (const i of liste) {
+    html += `<tr><td>${esc(i.nom)} <small class="aide">/${i.unite}</small>${i.perso ? '<span class="badge perso">maison</span>' : ""}</td>
+      <td><input type="number" step="0.01" min="0" data-prix="${esc(i.id)}" data-type="conv" value="${i.conv}"></td>
+      <td><input type="number" step="0.01" min="0" data-prix="${esc(i.id)}" data-type="bio" value="${i.bio}"></td>
+      <td><small class="aide">${i.source === "openprices" ? `<a href="#" data-releves="${esc(i.id)}">Open Prices${libelleEchelle(i.echelle)}</a>${i.releves ? ` · ${i.releves.conv}+${i.releves.bio} relevés` : ""}` : i.source === "toi" ? "toi" : "estimation"}</small></td></tr>`;
+  }
+  el.innerHTML = html + `</table></div>`;
+}
+
+// ---------- Rendu : Réglages ----------
+function rendreReglages() {
+  const R = state.reglages;
+  $("#reglages").innerHTML = `<div class="carte"><h2>Réglages</h2>
+    <div class="rangee"><div><label>Personnes</label><input type="number" min="1" max="12" data-reglage="personnes" value="${R.personnes}"></div>
+    <div><label>Jours</label><input type="number" min="1" max="7" data-reglage="jours" value="${R.jours}"></div></div>
+    <label>Budget de la semaine (€)</label><input type="number" min="0" step="5" data-reglage="budget" value="${R.budget}">
+    <label>Repas à prévoir</label>
+    <label class="case"><input type="checkbox" data-repas="midi" ${R.repas.includes("midi") ? "checked" : ""}> Midi</label>
+    <label class="case"><input type="checkbox" data-repas="soir" ${R.repas.includes("soir") ? "checked" : ""}> Soir</label>
+    <label>Saison (mois)</label><select data-reglage="mois">${NOMS_MOIS.map((m, k) => `<option value="${k + 1}" ${R.mois === k + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
+    </div>
+    <div class="carte"><h2>Régime et goûts</h2>${htmlRegimeGouts()}</div>
+    <div class="carte"><h2>Serveur Panki Popote</h2>
+    <p class="aide">Le serveur partage les recettes entre utilisateurs et fournit les prix Open Prices de ta région. Aucune donnée personnelle n'y est envoyée.</p>
+    <label>Adresse du serveur</label><input type="text" id="adresse-serveur" placeholder="http://…" value="${esc(state.serveur)}">
+    <h3>Où regarder les prix ?</h3>
+    <p class="aide">Zone actuelle : <strong>${esc(descriptionZone())}</strong></p>
+    <label>Ta ville ou ton code postal</label>
+    <div class="rangee"><input type="text" id="zone-recherche" placeholder="ex. Beauvais ou 60000" value="${esc(R.zone ? R.zone.label : "")}">
+      <button class="btn secondaire petit" data-action="zone-chercher" style="flex:0 0 auto">Chercher</button></div>
+    <div class="btns"><button class="btn secondaire petit" data-action="zone-gps">📍 Me localiser</button>
+      ${R.zone ? `<button class="btn secondaire petit" data-action="zone-effacer">Effacer la position</button>` : ""}</div>
+    <label>Échelle de recherche</label>
+    <select data-echelle>${[["5", "5 km autour"], ["10", "10 km autour"], ["25", "25 km autour"], ["50", "50 km autour"], ["100", "100 km autour"], ["region", "Ma région"], ["france", "France entière"]]
+      .map(([v, n]) => `<option value="${v}" ${R.echelle === v ? "selected" : ""} ${!R.zone && !["region", "france"].includes(v) ? "disabled" : ""}>${n}</option>`).join("")}</select>
+    ${R.echelle === "region" && !R.zone ? `<label>Ta région</label><select data-region>${(state.regions.length ? state.regions : [{ code: "france", nom: "France entière" }])
+      .map(r => `<option value="${esc(r.code)}" ${R.region === r.code ? "selected" : ""}>${esc(r.nom)}</option>`).join("")}</select>` : ""}
+    <p class="aide">S'il n'y a pas assez de relevés (au moins 3) dans la zone, Panki Popote élargit à la région, puis à la France. Ta position est arrondie à environ 1 km et n'est pas enregistrée sur le serveur.</p>
+    <p class="aide">${esc(state.etatServeur)}</p>
+    <div class="btns"><button class="btn secondaire" data-action="synchro">🔄 Synchroniser</button></div></div>
+    <div class="carte"><h2>Sauvegarde et partage</h2>
+    <p class="aide">Exporte tes recettes maison et tes prix pour les garder ou les partager avec quelqu'un qui utilise Panki Popote.</p>
+    <div class="btns"><button class="btn secondaire" data-action="exporter">⬇️ Exporter</button>
+    <label class="btn secondaire" style="margin:0;color:var(--vert)">⬆️ Importer<input type="file" id="importer" accept=".json" hidden></label>
+    <button class="btn danger" data-action="reinitialiser">Tout effacer</button></div></div>`;
+  $("#importer").onchange = e => importer(e.target.files[0]);
+  $("#zone-recherche").onkeydown = e => { if (e.key === "Enter") chercherZone(); };
+  $("#adresse-serveur").onchange = e => { state.serveur = e.target.value.trim().replace(/\/+$/, ""); sauver(); synchroniser(); };
+}
+
+function exporter() {
+  const data = { app: "panki", version: 1, mesRecettes: state.mesRecettes, mesIngredients: state.mesIngredients, prix: state.prix };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = "panki-recettes.json"; a.click();
+}
+function importer(fichier) {
+  if (!fichier) return;
+  fichier.text().then(t => {
+    const d = JSON.parse(t);
+    let nR = 0, nI = 0;
+    for (const i of d.mesIngredients || []) if (!ingredients().has(i.id)) { state.mesIngredients.push(i); nI++; }
+    for (const r of d.mesRecettes || []) if (!recette(r.id)) { state.mesRecettes.push(r); nR++; }
+    Object.assign(state.prix, d.prix || {});
+    sauver(); rendreTout(); toast(`${nR} recette(s) et ${nI} ingrédient(s) importés`);
+  }).catch(() => toast("Fichier illisible."));
+}
+
+// ---------- Open Prices ----------
+// Prix relevés par des particuliers (prices.openfoodfacts.org, licence ODbL).
+// On garde les relevés en France des 2 dernières années, et on prend la médiane bio / non bio.
+const OP_API = "https://prices.openfoodfacts.org/api/v1/prices";
+const OP_MIN_RELEVES = 3;
+const mediane = a => { const b = a.slice().sort((x, y) => x - y); const n = b.length; return n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2; };
+function estEnFrance(loc) {
+  if (!loc) return false;
+  return (loc.osm_address_country_code || "").toUpperCase() === "FR" || /france/i.test(loc.osm_address_country || "");
+}
+async function prixOpenPrices(id, unite) {
+  const parUnite = unite === "kg" ? "KILOGRAM" : unite === "pièce" ? "UNIT" : null;
+  if (!parUnite) return null;
+  const limite = new Date(); limite.setFullYear(limite.getFullYear() - 2);
+  const conv = [], bio = [];
+  for (const tag of OPEN_PRICES_CATEGORIES[id] || []) {
+    const url = `${OP_API}?category_tag=${encodeURIComponent(tag)}&currency=EUR&size=100&order_by=-date`;
+    const rep = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!rep.ok) continue;
+    const data = await rep.json();
+    for (const p of data.items || []) {
+      if (p.price_per !== parUnite || !(p.price > 0) || !estEnFrance(p.location)) continue;
+      if (p.date && new Date(p.date) < limite) continue;
+      ((p.labels_tags || []).includes("en:organic") ? bio : conv).push(p.price);
+    }
+  }
+  const r = { releves: { conv: conv.length, bio: bio.length } };
+  if (conv.length >= OP_MIN_RELEVES) r.conv = Math.round(mediane(conv) * 100) / 100;
+  if (bio.length >= OP_MIN_RELEVES) r.bio = Math.round(mediane(bio) * 100) / 100;
+  return r;
+}
+async function majOpenPrices() {
+  const etat = $("#op-etat");
+  const ing = ingredients();
+  const ids = Object.keys(OPEN_PRICES_CATEGORIES).filter(id => ing.has(id));
+  let maj = 0, k = 0;
+  try {
+    for (const id of ids) {
+      k++; if (etat) etat.textContent = `Interrogation d'Open Prices… ${k}/${ids.length}`;
+      const i = ing.get(id);
+      const p = state.prix[id] || {};
+      if (p.source === "toi") continue; // on ne touche pas aux prix corrigés à la main
+      const r = await prixOpenPrices(id, i.unite);
+      if (!r || (r.conv == null && r.bio == null)) continue;
+      const n = Object.assign({}, p, { source: "openprices", releves: r.releves, date: new Date().toISOString().slice(0, 10) });
+      if (r.conv != null) n.conv = r.conv;
+      if (r.bio != null) n.bio = r.bio;
+      state.prix[id] = n; maj++;
+    }
+    sauver(); rendreTout();
+    toast(`${maj} prix mis à jour depuis Open Prices`);
+  } catch (e) {
+    if (etat) etat.textContent = "Le navigateur n'a pas pu joindre Open Prices. Lance plutôt le script maj_prix.py (voir LISEZMOI).";
+  }
+}
+
+// ---------- Régime et goûts (Réglages + écran d'accueil) ----------
+function htmlRegimeGouts() {
+  const R = state.reglages, ing = ingredients();
+  const regimes = Object.entries(REGIMES).map(([k, g]) =>
+    `<label class="choix-regime ${R.regime === k ? "actif" : ""}"><input type="radio" name="regime" data-regime="${k}" ${R.regime === k ? "checked" : ""}>
+      <strong>${g.nom}</strong><small>${g.aide}</small></label>`).join("");
+  const parRayon = {};
+  for (const i of [...ing.values()].sort((a, b) => a.nom.localeCompare(b.nom))) (parRayon[i.rayon] = parRayon[i.rayon] || []).push(i);
+  const gouts = RAYONS.filter(r => parRayon[r]).map(rayon => `<h3>${esc(rayon)}</h3><div class="gouts">${parRayon[rayon].map(i => {
+    const g = state.gouts[i.id] || 0;
+    return `<button class="gout g${g}" data-gout="${esc(i.id)}" title="Clique pour changer">${g === 1 ? "👍 " : g === -1 ? "🚫 " : ""}${esc(i.nom)}</button>`;
+  }).join("")}</div>`).join("");
+  const dispo = recettes().filter(r => categorie(r) === "plat" && compatible(r, ing)).length;
+  return `<label>Ton régime</label><div class="regimes">${regimes}</div>
+    ${R.regime === "flexi" ? `<label>Repas avec viande ou poisson par semaine (au maximum)</label><input type="number" min="0" max="14" data-reglage="maxCarnes" value="${R.maxCarnes}">` : ""}
+    <label class="case" style="margin-top:12px"><input type="checkbox" data-reglage="sansPorc" ${R.sansPorc || R.casher ? "checked" : ""} ${R.casher ? "disabled" : ""}> Sans porc (ni jambon ni lardons)</label>
+    <label class="case"><input type="checkbox" data-reglage="casher" ${R.casher ? "checked" : ""}> Pas de viande avec du lait dans le même plat (casher)</label>
+    <p class="aide">Pour une viande halal ou casher, achète-la chez ton boucher habituel : Panki Popote ne connaît pas la certification.</p>
+    <label>Tes goûts</label>
+    <p class="aide">Clique sur un produit : 👍 = tu aimes (ses recettes sortent plus souvent), 🚫 = tu n'en veux pas (ses recettes ne sont jamais proposées), encore une fois pour revenir à neutre.</p>
+    ${gouts}
+    <p class="aide" style="margin-top:10px"><strong>${dispo} recette(s)</strong> correspondent à tes choix.${dispo < 7 ? " C'est peu : les menus vont se répéter." : ""}</p>`;
+}
+function rendreAccueil() {
+  const boite = $(".modale-boite"), y = boite.scrollTop;
+  ouvrirModale(`<h2>Bienvenue sur Panki Popote 🧺</h2>
+    <p>Quelques réglages pour que les menus te ressemblent. Tu pourras tout changer ensuite dans l'onglet <strong>Réglages</strong>.</p>
+    <div class="rangee"><div><label>Combien de personnes ?</label><input type="number" min="1" max="12" data-reglage="personnes" value="${state.reglages.personnes}"></div>
+    <div><label>Budget de la semaine (€)</label><input type="number" min="0" step="5" data-reglage="budget" value="${state.reglages.budget}"></div></div>
+    <label>Repas à prévoir</label>
+    <label class="case"><input type="checkbox" data-repas="midi" ${state.reglages.repas.includes("midi") ? "checked" : ""}> Midi</label>
+    <label class="case"><input type="checkbox" data-repas="soir" ${state.reglages.repas.includes("soir") ? "checked" : ""}> Soir</label>
+    ${htmlRegimeGouts()}
+    <div class="btns"><button class="btn" data-action="fin-accueil">Enregistrer et créer ma semaine</button></div>`);
+  $(".modale-boite").classList.add("accueil");
+  boite.scrollTop = y;
+}
+function rafraichirRegime() {
+  sauver();
+  if (state.accueilOuvert) rendreAccueil(); else rendreReglages();
+  rendreRecettes();
+}
+
+// ---------- Zone géographique des prix ----------
+const GEO = "https://data.geopf.fr/geocodage";   // géocodage public de l'IGN (Base Adresse Nationale)
+const arrondi = x => Math.round(x * 100) / 100;  // ~1 km
+function paramsZone() {
+  const R = state.reglages, p = new URLSearchParams();
+  if (R.zone && R.zone.cp) p.set("cp", R.zone.cp);
+  if (R.zone && /^\d+$/.test(R.echelle)) { p.set("lat", arrondi(R.zone.lat)); p.set("lon", arrondi(R.zone.lon)); p.set("rayon", R.echelle); }
+  else if (R.echelle === "region" && !R.zone) p.set("region", R.region);
+  else if (R.echelle === "france") { p.delete("cp"); }
+  return p.toString();
+}
+function descriptionZone() {
+  const R = state.reglages;
+  if (R.echelle === "france") return "France entière";
+  if (R.echelle === "region") return R.zone ? `région de ${R.zone.label}` : nomRegion(R.region);
+  return R.zone ? `${R.echelle} km autour de ${R.zone.label}` : "France entière";
+}
+function libelleEchelle(e) {
+  if (!e) return "";
+  const v = [e.conv, e.bio];
+  return v.includes("zone") ? " (près de chez toi)" : v.includes("region") ? " (ta région)" : "";
+}
+async function choisirZone(zone) {
+  state.reglages.zone = zone;
+  if (!/^\d+$/.test(state.reglages.echelle)) state.reglages.echelle = "25";
+  sauver(); await synchroniser(); toast("Zone : " + zone.label);
+}
+async function chercherZone() {
+  const q = ($("#zone-recherche").value || "").trim();
+  if (q.length < 2) { toast("Tape une ville ou un code postal."); return; }
+  try {
+    const r = await fetch(`${GEO}/search?q=${encodeURIComponent(q)}&index=address&type=municipality&limit=1`).then(r => r.json());
+    const f = r.features && r.features[0];
+    if (!f) { toast("Ville introuvable."); return; }
+    const [lon, lat] = f.geometry.coordinates;
+    await choisirZone({ label: `${f.properties.city || f.properties.name} (${f.properties.postcode || ""})`, lat, lon, cp: f.properties.postcode || "" });
+  } catch (e) { toast("Recherche impossible : " + e.message); }
+}
+function localiser() {
+  if (!navigator.geolocation) { toast("Ton navigateur ne permet pas la localisation."); return; }
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const lat = pos.coords.latitude, lon = pos.coords.longitude;
+    let label = "ma position", cp = "";
+    try {
+      const r = await fetch(`${GEO}/reverse?lon=${lon}&lat=${lat}&index=address&limit=1`).then(r => r.json());
+      const f = r.features && r.features[0];
+      if (f) { cp = f.properties.postcode || ""; label = `${f.properties.city || "ma position"} (${cp})`; }
+    } catch (e) { /* on garde la position sans nom de ville */ }
+    await choisirZone({ label, lat, lon, cp });
+  }, () => toast("Localisation refusée ou impossible."), { timeout: 15000, maximumAge: 600000 });
+}
+function blocTicket() {
+  return `<p><strong>🧾 Tu as un ticket de caisse ?</strong></p>
+    <p class="aide">Ajoute-le sur Open Prices : tes prix enrichissent la base commune (et ceux de Panki Popote pour ta zone dès le lendemain). Il faut un compte Open Food Facts, gratuit. Prends le ticket en photo en entier, bien à plat.</p>
+    <div class="btns"><a class="btn secondaire petit" href="https://prices.openfoodfacts.org/" target="_blank" rel="noopener">Ajouter mon ticket sur Open Prices ↗</a></div>`;
+}
+async function voirReleves(id) {
+  const i = ingredients().get(id); if (!i || !state.serveur) return;
+  ouvrirModale(`<h2>${esc(i.nom)}</h2><p class="aide">Chargement des relevés…</p>`);
+  try {
+    const d = await apiServeur(`/api/releves?ingredient=${encodeURIComponent(id)}&${paramsZone()}`);
+    const portee = { zone: descriptionZone(), region: "ta région", france: "France entière" }[d.echelle] || d.echelle;
+    const lignes = d.releves.map(r => `<tr><td>${esc(r.magasin || "?")}<br><small class="aide">${esc(r.ville || "")}${r.distance != null ? ` · ${r.distance} km` : ""}</small></td>
+      <td>${euros(r.prix)}${i.unite === "kg" ? "/kg" : ""}</td><td>${r.bio ? '<span class="badge bio">bio</span>' : ""}</td><td><small class="aide">${esc(r.date || "")}</small></td></tr>`).join("");
+    ouvrirModale(`<h2>${esc(i.nom)} : prix relevés</h2>
+      <p class="aide">${d.total} relevé(s) · ${esc(portee)}${d.echelle !== "zone" && /^\d+$/.test(state.reglages.echelle) ? " (aucun relevé dans ta zone, on a élargi)" : ""}</p>
+      <p>Prix retenu : <strong>${euros(i.conv)}</strong> en conventionnel, <strong>${euros(i.bio)}</strong> en bio (médianes).</p>
+      <table><tr><th>Magasin</th><th>Prix</th><th></th><th>Date</th></tr>${lignes}</table>
+      <p class="aide">Source : Open Prices / Open Food Facts (ODbL).</p>${blocTicket()}`);
+  } catch (e) { ouvrirModale(`<h2>${esc(i.nom)}</h2><p class="aide">Impossible de charger les relevés (${esc(e.message)}).</p>`); }
+}
+
+// ---------- Serveur Panki Popote ----------
+const nomRegion = code => (state.regions.find(r => r.code === code) || { nom: code === "france" ? "France entière" : code }).nom;
+async function apiServeur(chemin, options) {
+  const rep = await fetch(state.serveur + chemin, options);
+  const data = await rep.json().catch(() => ({}));
+  if (!rep.ok) throw new Error(data.erreur || "erreur " + rep.status);
+  return data;
+}
+async function synchroniser() {
+  if (!state.serveur) { state.etatServeur = "Pas de serveur configuré : l'appli fonctionne seule."; rendreReglages(); return; }
+  try {
+    const [rec, prix, regions] = await Promise.all([
+      apiServeur("/api/recettes"),
+      apiServeur("/api/prix?" + paramsZone()),
+      apiServeur("/api/regions"),
+    ]);
+    state.partagees = { recettes: rec.recettes || [], ingredients: rec.ingredients || [] };
+    state.prixServeur = prix && prix.prix && Object.keys(prix.prix).length ? prix : null;
+    state.regions = regions || [];
+    state.etatServeur = `Connecté · ${state.partagees.recettes.length} recette(s) partagée(s) · prix du ${prix.date || "(pas encore calculés)"}`;
+    // une recette supprimée du serveur ne doit pas casser le menu
+    if (state.plan) state.plan = state.plan.filter(s => recette(s.recette));
+  } catch (e) {
+    state.etatServeur = "Serveur injoignable (" + e.message + ") : on garde les dernières données reçues.";
+  }
+  sauver(); rendreTout();
+}
+function boutonPartage(r) {
+  if (!state.serveur) return "";
+  const e = state.envois[r.id];
+  if (e) return `<span class="aide">📤 Partagée le ${esc(e.date)} — ${state.partagees.recettes.some(x => x.id === e.id) ? "validée et visible par tous ✔" : "en attente de validation"}</span>`;
+  return `<button class="btn" data-partager="${esc(r.id)}">📤 Partager</button>`;
+}
+async function partager(id) {
+  const r = state.mesRecettes.find(x => x.id === id); if (!r) return;
+  const ids = new Set(r.ingr.map(([i]) => i));
+  const nouveaux = state.mesIngredients.filter(i => ids.has(i.id)).map(i => Object.assign({}, i, state.prix[i.id] && state.prix[i.id].source === "toi" ? { conv: state.prix[i.id].conv ?? i.conv, bio: state.prix[i.id].bio ?? i.bio } : {}));
+  const recetteEnvoyee = { nom: r.nom, portions: r.portions, temps: r.temps, mois: r.mois, vege: ["vegan", "vege"].includes(regimeRecette(r)), categorie: categorie(r), ingr: r.ingr, etapes: r.etapes };
+  try {
+    const rep = await apiServeur("/api/recettes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recette: recetteEnvoyee, ingredients: nouveaux }) });
+    state.envois[id] = { id: rep.id, date: new Date().toLocaleDateString("fr-FR") };
+    sauver(); voirRecette(id); toast("Recette envoyée, elle sera visible après validation ✔");
+  } catch (e) { toast("Envoi impossible : " + e.message); }
+}
+
+// ---------- Modale ----------
+function ouvrirModale(html) { $("#modale-contenu").innerHTML = html; $("#modale").classList.remove("cache"); }
+function fermerModale() { $("#modale").classList.add("cache"); }
+
+// ---------- Événements ----------
+function changerOnglet(nom) {
+  document.querySelectorAll("#onglets button").forEach(b => b.classList.toggle("actif", b.dataset.onglet === nom));
+  document.querySelectorAll(".page").forEach(p => p.classList.toggle("actif", p.id === nom));
+  window.scrollTo(0, 0);
+}
+
+document.addEventListener("click", e => {
+  const lien = e.target.closest("[data-releves]");
+  if (lien) { e.preventDefault(); voirReleves(lien.dataset.releves); return; }
+  const t = e.target.closest("button, [data-voir], [data-onglet-lien]");
+  if (!t) {
+    if (e.target.classList.contains("modale-fond") && !state.accueilOuvert) fermerModale();
+    return;
+  }
+  const d = t.dataset;
+  if (d.onglet) changerOnglet(d.onglet);
+  else if (d.ongletLien) changerOnglet(d.ongletLien);
+  else if (d.mode) { state.reglages.mode = d.mode; sauver(); rendreTout(); }
+  else if (d.remplacer !== undefined) remplacer(+d.remplacer);
+  else if (d.voir) voirRecette(d.voir);
+  else if (d.bio) { if (state.bioChoisis.has(d.bio)) state.bioChoisis.delete(d.bio); else state.bioChoisis.add(d.bio); sauver(); rendreTout(); }
+  else if (d.supprimerRecette) { if (confirm("Supprimer cette recette ?")) { state.mesRecettes = state.mesRecettes.filter(r => r.id !== d.supprimerRecette); if (state.plan) state.plan = state.plan.filter(s => recette(s.recette)); sauver(); fermerModale(); rendreTout(); } }
+  else if (d.modifierRecette) formulaireRecette(d.modifierRecette);
+  else if (d.enregistrerRecette !== undefined) enregistrerRecette(d.enregistrerRecette);
+  else if (t.classList.contains("fermer")) { if (state.accueilOuvert) { state.reglages.accueilFait = true; state.accueilOuvert = false; $(".modale-boite").classList.remove("accueil"); sauver(); rendreTout(); } fermerModale(); }
+  else if (d.action === "generer") generer();
+  else if (d.action === "ajouter-recette") formulaireRecette(null);
+  else if (d.action === "ligne-ingr") $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr(formulaireRecette.options("")));
+  else if (d.action === "copier") { navigator.clipboard.writeText(texteListe()).then(() => toast("Liste copiée ✔"), () => toast("Copie impossible")); }
+  else if (d.action === "exporter") exporter();
+  else if (d.action === "openprices") majOpenPrices();
+  else if (d.action === "synchro") synchroniser();
+  else if (d.filtreCat) { state.filtreCat = d.filtreCat; rendreRecettes(); }
+  else if (d.action === "zone-chercher") chercherZone();
+  else if (d.action === "zone-gps") localiser();
+  else if (d.action === "zone-effacer") { state.reglages.zone = null; if (/^\d+$/.test(state.reglages.echelle)) state.reglages.echelle = "region"; sauver(); synchroniser(); }
+  else if (d.gout) { const g = state.gouts[d.gout] || 0; const n = g === 0 ? 1 : g === 1 ? -1 : 0; if (n) state.gouts[d.gout] = n; else delete state.gouts[d.gout]; rafraichirRegime(); }
+  else if (d.action === "fin-accueil") { state.reglages.accueilFait = true; state.accueilOuvert = false; $(".modale-boite").classList.remove("accueil"); fermerModale(); sauver(); generer(); }
+  else if (d.partager) partager(d.partager);
+  else if (d.action === "reinitialiser") { if (confirm("Effacer tes recettes maison, tes prix et ton menu ?")) { localStorage.clear(); location.reload(); } }
+});
+
+document.addEventListener("input", e => {
+  const t = e.target, k = t.dataset.curseur;
+  if (!k) return;
+  const v = +t.value;
+  state.reglages[k] = v;
+  const lab = document.getElementById("val-" + k); if (lab) lab.textContent = v;
+  if (k === "budget" || k === "personnes") majDirect();
+  sauver();
+});
+
+document.addEventListener("change", e => {
+  const t0 = e.target;
+  if (t0.dataset.curseur) {
+    // au relâchement : les curseurs qui changent le nombre de repas refont la semaine
+    if (["jours", "maxCarnes"].includes(t0.dataset.curseur)) generer();
+    else { rendreSemaine(); rendreCourses(); rendreReglages(); }
+    return;
+  }
+
+  const t = e.target, d = t.dataset;
+  if (t.classList.contains("f-ing") && t.value === "__nouveau") nouvelIngredient(t);
+  else if (d.achete) { t.checked ? state.achetes.add(d.achete) : state.achetes.delete(d.achete); sauver(); rendreCourses(); }
+  else if (d.prix) {
+    const v = parseFloat(t.value); if (isNaN(v)) return;
+    state.prix[d.prix] = Object.assign({}, state.prix[d.prix], { [d.type]: v, source: "toi" });
+    const perso = state.mesIngredients.find(i => i.id === d.prix); if (perso) perso[d.type] = v;
+    sauver(); rendreSemaine(); rendreCourses(); rendreCredits();
+  }
+  else if (t.matches("[data-echelle]")) { state.reglages.echelle = t.value; sauver(); synchroniser(); }
+  else if (d.regime) { state.reglages.regime = d.regime; rafraichirRegime(); }
+  else if (d.region !== undefined && t.matches("[data-region]")) { state.reglages.region = t.value; sauver(); synchroniser(); }
+  else if (d.repas) {
+    const s = new Set(state.reglages.repas); t.checked ? s.add(d.repas) : s.delete(d.repas);
+    state.reglages.repas = ["midi", "soir"].filter(m => s.has(m)); sauver();
+    if (state.accueilOuvert) rendreAccueil();
+  }
+  else if (d.reglage) {
+    const k = d.reglage;
+    state.reglages[k] = t.type === "checkbox" ? t.checked : (k === "budget" ? Math.max(0, +t.value) : Math.max(1, +t.value));
+    if (k === "jours") state.reglages.jours = Math.min(7, state.reglages.jours);
+    if (k === "maxCarnes") state.reglages.maxCarnes = Math.max(0, +t.value || 0);
+    sauver(); rendreSemaine(); rendreCourses(); rendreRecettes();
+    if (["sansPorc", "casher", "maxCarnes"].includes(k)) rafraichirRegime();
+  }
+});
+
+// Mention de la source dès qu'un prix Open Prices est utilisé (obligation de la licence ODbL)
+function rendreCredits() {
+  const utilise = [...ingredients().values()].some(i => i.source === "openprices");
+  $("#credits").classList.toggle("cache", !utilise);
+}
+// ---------- Rendu : le projet et les dons ----------
+function rendreProjet() {
+  const D = (typeof PROJET !== "undefined" && PROJET.dons) || {};
+  const plateformes = [
+    ["liberapay", "Don régulier sur Liberapay", "Quelques euros par mois, sans commission de la plateforme."],
+    ["kofi", "Don ponctuel sur Ko-fi", "Un coup de pouce une fois, quand tu veux."],
+    ["helloasso", "Don sur HelloAsso", "Plateforme française des associations, 100 % reversé."],
+  ].filter(([k]) => D[k]);
+  const boutons = plateformes.length
+    ? plateformes.map(([k, n, a]) => `<a class="btn" href="${esc(D[k])}" target="_blank" rel="noopener">♥ ${n}</a><p class="aide">${a}</p>`).join("")
+    : `<p class="aide"><em>La page de dons arrive bientôt.</em></p>`;
+  const couts = ((typeof PROJET !== "undefined" && PROJET.couts) || []).map(([n, v]) => `<tr><td>${esc(n)}</td><td>${esc(v)}</td></tr>`).join("");
+  $("#projet").innerHTML = `
+  <div class="carte projet-intro">
+    <h2>🧺 Panki Popote, c'est quoi ?</h2>
+    <p>Une appli pour préparer les menus de la semaine, faire ses courses et <strong>manger bien sans se ruiner</strong>, en bio, en conventionnel ou un peu des deux.</p>
+    <p>Elle est née d'une envie simple : une appli de menus <strong>gratuite</strong>, qui laisse vraiment le choix du bio et qui ne dépend pas des grandes surfaces.</p>
+  </div>
+  <div class="carte">
+    <h2>Nos engagements</h2>
+    <ul class="engagements">
+      <li><strong>Gratuite</strong> : toutes les fonctions sont et resteront accessibles à tous.</li>
+      <li><strong>Sans publicité</strong>, et sans partenariat avec les enseignes.</li>
+      <li><strong>Sans revente de données</strong> : tes menus, tes goûts et tes réglages restent sur ton téléphone. Pas de compte, pas de pistage.</li>
+      <li><strong>Des prix citoyens</strong> : ils viennent d'Open Prices, une base libre alimentée par des particuliers.</li>
+      <li><strong>Des recettes partagées</strong> par les utilisateurs, relues avant publication.</li>
+    </ul>
+  </div>
+  <div class="carte">
+    <h2>♥ Soutenir le projet</h2>
+    <p>Panki Popote vit uniquement de dons. Quelques euros suffisent à payer le serveur, puis à développer de nouveaux services, toujours gratuits autant que possible.</p>
+    <div class="dons">${boutons}</div>
+    ${couts ? `<h3>Où va l'argent ?</h3><table class="couts">${couts}</table>
+    <p class="aide">Les comptes seront publiés régulièrement ici. Ce qui dépasse les frais servira à améliorer l'appli.</p>` : ""}
+  </div>
+  <div class="carte">
+    <h2>Aider sans donner d'argent</h2>
+    <ul class="engagements">
+      <li>🧾 <strong>Ajoute tes tickets de caisse</strong> sur Open Prices : les prix de ta région deviennent plus justes pour tout le monde.</li>
+      <li>📤 <strong>Partage tes recettes</strong> depuis l'onglet Recettes.</li>
+      <li>💬 <strong>Parles-en</strong> autour de toi, et dis-nous ce qui manque.</li>
+    </ul>
+    ${PROJET && PROJET.contact ? `<p>Contact : <a href="mailto:${esc(PROJET.contact)}">${esc(PROJET.contact)}</a></p>` : ""}
+  </div>
+  <p class="aide centre">Prix : Open Prices / Open Food Facts (licence ODbL) · Géolocalisation : IGN / Base Adresse Nationale</p>`;
+}
+
+function rendreTout() { rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }
+rendreTout();
+synchroniser();
+if (!state.reglages.accueilFait) { state.accueilOuvert = true; rendreAccueil(); }
+
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});

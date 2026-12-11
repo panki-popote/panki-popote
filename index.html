@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panki Popote — menus de la semaine</title>
+<meta name="theme-color" content="#3f7d3a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🧺 Panki Popote</h1>
+  <p class="sous-titre">Menus de la semaine, bio ou pas, à petit prix</p>
+</header>
+
+<nav id="onglets">
+  <button data-onglet="semaine" class="actif">Semaine</button>
+  <button data-onglet="courses">Courses</button>
+  <button data-onglet="recettes">Recettes</button>
+  <button data-onglet="ingredients">Ingrédients</button>
+  <button data-onglet="reglages">Réglages</button>
+  <button data-onglet="projet">♥ Projet</button>
+</nav>
+
+<main>
+  <section id="semaine" class="page actif"></section>
+  <section id="courses" class="page"></section>
+  <section id="recettes" class="page"></section>
+  <section id="ingredients" class="page"></section>
+  <section id="reglages" class="page"></section>
+  <section id="projet" class="page"></section>
+</main>
+
+<footer id="credits" class="cache">
+  Prix des fruits et légumes : <a href="https://prices.openfoodfacts.org" target="_blank" rel="noopener">Open Prices</a> /
+  <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>,
+  données sous licence <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL</a>.
+</footer>
+
+<div id="modale" class="cache">
+  <div class="modale-fond"></div>
+  <div class="modale-boite">
+    <button class="fermer" aria-label="Fermer">✕</button>
+    <div id="modale-contenu"></div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="data.js"></script>
+<script src="recettes_carnet.js"></script>
+<script src="prix_openprices.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

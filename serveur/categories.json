@@ -1,0 +1,114 @@
+{
+ "pommes_de_terre": {
+  "unite": "kg",
+  "tags": [
+   "en:potatoes"
+  ]
+ },
+ "carottes": {
+  "unite": "kg",
+  "tags": [
+   "en:carrots"
+  ]
+ },
+ "oignons": {
+  "unite": "kg",
+  "tags": [
+   "en:onions",
+   "en:yellow-onions"
+  ]
+ },
+ "poireaux": {
+  "unite": "kg",
+  "tags": [
+   "en:leeks"
+  ]
+ },
+ "courgettes": {
+  "unite": "kg",
+  "tags": [
+   "en:zucchini"
+  ]
+ },
+ "tomates": {
+  "unite": "kg",
+  "tags": [
+   "en:tomatoes",
+   "en:round-tomatoes"
+  ]
+ },
+ "poivrons": {
+  "unite": "kg",
+  "tags": [
+   "en:bell-peppers",
+   "en:red-bell-peppers"
+  ]
+ },
+ "aubergines": {
+  "unite": "kg",
+  "tags": [
+   "en:aubergines",
+   "en:eggplants"
+  ]
+ },
+ "potiron": {
+  "unite": "kg",
+  "tags": [
+   "en:pumpkins",
+   "en:squashes",
+   "en:butternut-squashes"
+  ]
+ },
+ "chou": {
+  "unite": "kg",
+  "tags": [
+   "en:cabbages",
+   "en:green-cabbages"
+  ]
+ },
+ "epinards": {
+  "unite": "kg",
+  "tags": [
+   "en:spinachs",
+   "en:spinach"
+  ]
+ },
+ "champignons": {
+  "unite": "kg",
+  "tags": [
+   "en:mushrooms",
+   "en:button-mushrooms"
+  ]
+ },
+ "brocoli": {
+  "unite": "kg",
+  "tags": [
+   "en:broccoli"
+  ]
+ },
+ "haricots_verts": {
+  "unite": "kg",
+  "tags": [
+   "en:green-beans"
+  ]
+ },
+ "salade": {
+  "unite": "pièce",
+  "tags": [
+   "en:lettuces",
+   "en:lettuce"
+  ]
+ },
+ "citron": {
+  "unite": "pièce",
+  "tags": [
+   "en:lemons"
+  ]
+ },
+ "pommes": {
+  "unite": "kg",
+  "tags": [
+   "en:apples"
+  ]
+ }
+}

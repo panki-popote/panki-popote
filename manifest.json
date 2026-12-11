@@ -1,0 +1,10 @@
+{
+  "name": "Panki Popote — menus de la semaine",
+  "short_name": "Panki Popote",
+  "start_url": "index.html",
+  "display": "standalone",
+  "background_color": "#faf8f3",
+  "theme_color": "#3f7d3a",
+  "lang": "fr",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

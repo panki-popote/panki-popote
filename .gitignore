@@ -1,0 +1,7 @@
+# Compilation du serveur
+serveur/target/
+# Base de données (recettes partagées, jeton d'administration)
+serveur/panki.db*
+*.db
+# Notes personnelles
+transcription_carnet.md
