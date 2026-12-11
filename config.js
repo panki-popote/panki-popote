@@ -8,9 +8,9 @@ const PROJET = {
   },
   // Coûts estimés, affichés en toute transparence (à mettre à jour)
   couts: [
-    ["Serveur (petit serveur loué)", "≈ 5 € / mois"],
-    ["Nom de domaine", "≈ 10 € / an"],
-    ["Compte développeur Play Store (une seule fois)", "25 $"],
+    ["Serveur (VPS-1 OVHcloud, hébergé en France)", "4,57 € / mois"],
+    ["Nom de domaine panki-popote.fr", "≈ 6 à 9 € / an"],
+    ["Compte développeur Play Store (une seule fois, plus tard)", "25 $"],
   ],
   contact: "",       // adresse e-mail de contact (facultatif)
   url: "",           // adresse publique de l'appli, pour les partages (ex. "https://panki-popote.fr")
