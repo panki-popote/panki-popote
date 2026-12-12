@@ -13,7 +13,7 @@ async function charger(){
     $("#outils").hidden=false;
     recettesAdmin=new Map(d.recettes.map(r=>[r.id,r]));
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
-    $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
+    $("#liste").innerHTML=`<p class="aide"><button class="gris" data-tout="1">Tout déplier</button><button class="gris" data-tout="0">Tout replier</button></p><h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
     chargerStats();
     chargerIngredients();
@@ -43,15 +43,19 @@ async function chargerStats(){
 }
 function carte(x){
   const r=x.donnees.recette||{},ings=x.donnees.ingredients||[];
-  return `<div class="carte"><strong>${esc(r.nom)}</strong> <span class="badge ${x.statut==="validee"?"ok":""}">${x.statut}</span>
-  <span class="aide">· envoyée le ${x.cree} · ${r.portions} pers. · ${r.temps} min${r.vege?" · végé":""}</span>
+  return `<details class="carte recette" data-rid="${x.id}" ${ouvertes.has(x.id)?"open":""}><summary><strong>${esc(r.nom)}</strong> <span class="badge ${x.statut==="validee"?"ok":""}">${x.statut==="validee"?"publiée":"en attente"}</span>
+  <span class="aide">· ${x.cree} · ${r.portions} pers. · ${r.temps} min${r.vege?" · végé":""}</span></summary>
   <p class="aide">Ingrédients : ${(r.ingr||[]).map(([i,q])=>esc(i)+" "+q).join(", ")}</p>
   ${ings.length?`<p class="aide">Nouveaux ingrédients : ${ings.map(i=>`${esc(i.nom)} (${esc(i.unite)}, ${i.conv} € / bio ${i.bio} €)`).join(", ")}</p>`:""}
   <ol>${(r.etapes||[]).map(e=>"<li>"+esc(e)+"</li>").join("")}</ol>
   <button class="gris" data-editer="${x.id}">✏️ Modifier</button>
   ${x.statut==="attente"?`<button data-id="${x.id}" data-act="valider">Valider</button><button class="non" data-id="${x.id}" data-act="refuser">Refuser</button>`
-   :`<button class="non" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</div>`;
+   :`<button class="non" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</details>`;
 }
+// recettes dépliées : gardées d'un rechargement de la liste à l'autre
+const ouvertes=new Set();
+document.addEventListener("toggle",e=>{const d=e.target;if(d.matches&&d.matches("details.recette")){const id=+d.dataset.rid;d.open?ouvertes.add(id):ouvertes.delete(id);}},true);
+function toutesRecettes(ouvrir){document.querySelectorAll("details.recette").forEach(d=>d.open=ouvrir);}
 async function act(id,a){try{await api(`/api/admin/recettes/${id}/${a}`,"POST");charger();}catch(e){alert(e.message);}}
 // ---- modifier une recette reçue (en attente ou déjà publiée)
 let recettesAdmin=new Map(),refsServeur=[];
@@ -69,8 +73,8 @@ function ligneEdition(cat,id,q){
 function editerRecette(id){
   const x=recettesAdmin.get(id);if(!x)return;
   const r=x.donnees.recette||{},nouv=x.donnees.ingredients||[],cat=catalogue(nouv),mois=r.mois||[];
-  const carte=document.querySelector(`[data-editer="${id}"]`).closest(".carte");
-  carte.classList.add("edition");carte.dataset.edition=id;
+  const ancien=document.querySelector(`[data-editer="${id}"]`).closest(".carte");
+  const carte=document.createElement("div");carte.className="carte edition";carte.dataset.edition=id;ancien.replaceWith(carte);
   carte.innerHTML=`<strong>Modifier « ${esc(r.nom)} »</strong> <span class="aide">(${x.statut==="validee"?"déjà publiée : les changements s'appliqueront pour tous":"en attente"})</span>
     <label>Nom<input data-e="nom" value="${esc(r.nom)}"></label>
     <div class="fiche"><label>Personnes<input data-e="portions" type="number" min="1" value="${esc(r.portions)}"></label>
@@ -101,6 +105,7 @@ async function enregistrerEdition(id){
   try{await api(`/api/admin/recettes/${id}/modifier`,"POST",{recette,ingredients});charger();}catch(e){alert("Impossible d'enregistrer : "+e.message);}
 }
 document.getElementById("liste").addEventListener("click",e=>{
+  const tt=e.target.closest("[data-tout]");if(tt){toutesRecettes(tt.dataset.tout==="1");return;}
   const ed=e.target.closest("[data-editer]");if(ed){editerRecette(+ed.dataset.editer);return;}
   const en=e.target.closest("[data-enreg]");if(en){enregistrerEdition(+en.dataset.enreg);return;}
   if(e.target.closest("[data-annuler-edition]")){charger();return;}
