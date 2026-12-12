@@ -3,7 +3,7 @@
 Usage (dans le dossier de l'appli) :  python outils/generer_mascottes.py
 Les icônes PNG demandent Playwright (pip install playwright && playwright install chromium).
 """
-import json, pathlib
+import json, pathlib, math
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 
 DOSSIER_DINO = pathlib.Path(__file__).with_name("dino")
@@ -134,6 +134,27 @@ def yaourt():
     g+=visage(100,128,0.8)
     return g
 
+def rouage(cx, cy, r=22, dents=8, couleur="#8796ab"):
+    # engrenage : dents trapézoïdales, trou au centre
+    pts=[]
+    n=dents*4
+    for k in range(n):
+        ang=2*math.pi*k/n - math.pi/n
+        rr = r if (k%4) in (1,2) else r*0.74
+        pts.append(f"{cx+rr*math.cos(ang):.1f},{cy+rr*math.sin(ang):.1f}")
+    g=f'<polygon points="{" ".join(pts)}" fill="{couleur}" stroke="#66768c" stroke-width="2" stroke-linejoin="round"/>'
+    g+=f'<circle cx="{cx}" cy="{cy}" r="{r*0.32:.1f}" fill="#fff" stroke="#66768c" stroke-width="2"/>'
+    return g
+
+def reglages():
+    # le brocoli bricole un rouage, le jette, et en attrape un nouveau (animation CSS)
+    g='<g class="re-broco">'+brocoli(-14,16,0.86)
+    g+=f'<path d="M100 166 q14 -2 24 -12" stroke="{VERT3}" stroke-width="6" fill="none" stroke-linecap="round"/>'
+    g+=f'<path d="M50 168 q-10 -4 -12 -14" stroke="{VERT3}" stroke-width="6" fill="none" stroke-linecap="round"/></g>'
+    g+='<g class="re-rouage1">'+rouage(148,146,26)+'</g>'
+    g+='<g class="re-rouage2">'+rouage(148,146,26,couleur="#e4a63c")+'</g>'
+    return g
+
 def carrousel():
     # brocoli, pomme, brioche, yaourt puis retour du brocoli (animation CSS) ; sans animation, seul le brocoli se voit
     g='<g class="ca ca-1">'+pomme()+'</g>'
@@ -150,6 +171,7 @@ MASCOTTES = {
     "calin": calin(),
     "courses": courses(),
     "carrousel": carrousel(),
+    "reglages": reglages(),
 }
 
 def icone(taille_fond=200):

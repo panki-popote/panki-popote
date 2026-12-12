@@ -340,3 +340,28 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .anime .ca-3 { animation: carr-3 4.2s ease-in-out both; }
 .anime .ca-4 { animation: carr-4 4.2s ease-in-out both; }
 @media (prefers-reduced-motion: reduce) { .anime .ca-1, .anime .ca-2, .anime .ca-3, .anime .ca-4 { animation: none; } }
+
+/* Réglages : le brocoli bricole son rouage, le jette par-dessus son épaule, en attrape un nouveau */
+.re-rouage1 { opacity: 0; }
+.re-rouage1, .re-rouage2 { transform-box: fill-box; transform-origin: center; }
+.re-broco { transform-box: fill-box; transform-origin: 50% 100%; }
+@keyframes re-r1 {
+  0% { opacity: 1; transform: rotate(0); } 8% { transform: rotate(40deg); } 16% { transform: rotate(-20deg); }
+  24% { transform: rotate(60deg); } 32% { opacity: 1; transform: translate(-6px, 6px) rotate(30deg); }
+  48% { opacity: 1; transform: translate(70px, -150px) rotate(560deg); } 49%, 100% { opacity: 0; transform: translate(70px, -150px); }
+}
+@keyframes re-r2 {
+  0%, 56% { opacity: 0; transform: translateY(-170px); } 57% { opacity: 1; transform: translateY(-170px) rotate(-90deg); }
+  72% { transform: translateY(0) rotate(0); } 77% { transform: translateY(-12px); } 82% { transform: translateY(0); }
+  96%, 100% { opacity: 1; transform: rotate(360deg); }
+}
+@keyframes re-b {
+  0%, 26% { transform: rotate(0); } 8% { transform: rotate(-3deg); } 16% { transform: rotate(3deg); }
+  32% { transform: rotate(-8deg); } 40% { transform: rotate(6deg); } 48%, 56% { transform: rotate(0); }
+  60% { transform: translateY(2px) scale(1.03, .96); } 66% { transform: translateY(0); }
+  72% { transform: translateY(3px) scale(1.04, .95); } 80% { transform: translateY(-8px); } 88%, 100% { transform: translateY(0); }
+}
+.anime .re-rouage1 { animation: re-r1 3.8s ease-in-out both; }
+.anime .re-rouage2 { animation: re-r2 3.8s ease-in-out both; }
+.anime .re-broco { animation: re-b 3.8s ease-in-out both; }
+@media (prefers-reduced-motion: reduce) { .anime .re-rouage1, .anime .re-rouage2, .anime .re-broco { animation: none; } }

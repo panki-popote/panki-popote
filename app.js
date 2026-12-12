@@ -1121,7 +1121,7 @@ const MASCOTTE_ONGLET = {
   courses: ["courses", "Panier prêt ? On file faire les courses !"],
   recettes: ["cocotte", "Qu'est-ce qu'on mijote aujourd'hui ?"],
   ingredients: ["carrousel", "Des prix citoyens, relevés près de chez toi."],
-  reglages: ["carrousel", "Dis-nous ce que tu aimes, et ce que tu n'aimes pas."],
+  reglages: ["reglages", "Dis-nous ce que tu aimes, et ce que tu n'aimes pas."],
   projet: ["calin", "Merci de faire vivre Panki Popote !"],
 };
 const dessin = cle => (typeof MASCOTTES !== "undefined" && MASCOTTES[cle]) || "";
