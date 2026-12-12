@@ -16,7 +16,7 @@ async function charger(){
     $("#etat").textContent="";
     $("#prix-date").textContent="Dernière mise à jour des prix : "+(d.prix_date||"jamais");
     afficherVersion(d);
-    $("#outils").hidden=false;$("#onglets").hidden=false;$("#connexion").classList.add("cache");
+    $("#outils").hidden=false;$("#onglets").hidden=false;$("#connexion").classList.add("cache");document.body.classList.add("connecte");
     if(role!=="admin"&&!["recettes","ingredients"].includes(onglet))onglet="recettes";
     montrerOnglet(onglet);
     recettesAdmin=new Map(d.recettes.map(r=>[r.id,r]));
@@ -27,7 +27,7 @@ async function charger(){
     chargerIngredients();
     if(role==="admin"){chargerStats();chargerMessages();chargerModerateurs();}
     else{$("#stats").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";}
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";$("#outils").hidden=true;$("#onglets").hidden=true;$("#connexion").classList.remove("cache");}
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";$("#outils").hidden=true;$("#onglets").hidden=true;$("#connexion").classList.remove("cache");document.body.classList.remove("connecte");}
 }
 // ---- statistiques anonymes (compteurs, sans IP ni cookie)
 const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
@@ -256,7 +256,7 @@ document.getElementById("jeton").addEventListener("keydown",e=>{if(e.key==="Ente
 document.getElementById("maj-prix").addEventListener("click",majPrix);
 document.getElementById("maj-site").addEventListener("click",majSite);
 document.getElementById("deconnexion").addEventListener("click",()=>{sessionStorage.removeItem("panki.admin");jeton="";$("#jeton").value="";
-  $("#outils").hidden=true;$("#onglets").hidden=true;$("#connexion").classList.remove("cache");
+  $("#outils").hidden=true;$("#onglets").hidden=true;$("#connexion").classList.remove("cache");document.body.classList.remove("connecte");
   for(const id of ["liste","stats","messages","moderateurs","ingredients-proposes"])$("#"+id).innerHTML="";
   $("#etat").textContent="Déconnecté.";});
 // ---- onglets (le dernier ouvert est retenu pour l'onglet du navigateur)
