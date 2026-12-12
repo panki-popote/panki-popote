@@ -1256,7 +1256,8 @@ function rendreCredits() {
 }
 // ---------- Partage et réseaux ----------
 const urlProjet = () => (typeof PROJET !== "undefined" && PROJET.url) || location.origin;
-const MESSAGE_PARTAGE = "J'utilise Panki Popote pour mes menus de la semaine : gratuit, bio ou pas, sans pub et sans les grandes surfaces 🧺💚";
+// Sans emoji : certaines applis (WhatsApp sur ordinateur notamment) les reçoivent mal par lien et affichent « �� »
+const MESSAGE_PARTAGE = "J'utilise Panki Popote pour mes menus de la semaine : gratuit, bio ou pas, sans pub et sans les grandes surfaces !";
 function liensPartage() {
   const u = encodeURIComponent(urlProjet()), t = encodeURIComponent(MESSAGE_PARTAGE), tu = encodeURIComponent(MESSAGE_PARTAGE + " " + urlProjet());
   return [
