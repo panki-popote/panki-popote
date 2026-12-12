@@ -23,20 +23,25 @@ input{padding:7px;border:1px solid #e3dfd5;border-radius:8px;width:320px}.aide{c
 details.recette summary{cursor:pointer;list-style:none}details.recette summary::-webkit-details-marker{display:none}
 details.recette summary::before{content:"▸ ";color:#3f7d3a}details.recette[open] summary::before{content:"▾ "}
 details.recette[open] summary{margin-bottom:8px}
+.role-mod .admin-seul{display:none!important}.jeton-neuf{font-family:monospace;font-size:1rem;background:#fff8dc;border:2px dashed #d9822b;padding:10px;border-radius:8px;word-break:break-all;user-select:all}
 .badge{font-size:.75rem;padding:2px 7px;border-radius:6px;background:#fff3e0;color:#d9822b}.badge.ok{background:#e7f2e4;color:#3f7d3a}
 </style></head><body>
 <h1>🧺 Panki Popote — administration</h1>
 <div class="carte">
-  <label>Jeton d'administration (affiché au lancement du serveur)</label><br>
+  <label>Jeton d'administration ou de modération</label><br>
   <input type="password" id="jeton"> <button id="ok">OK</button>
   <p class="aide" id="etat"></p>
   <div id="outils" hidden>
+  <p id="qui"></p>
+  <div class="admin-seul">
   <p class="aide" id="version"></p>
   <button id="maj-site">⬆️ Mettre à jour le site</button>
   <button class="gris" id="maj-prix">🔄 Relancer la mise à jour des prix</button>
+  </div>
   <button class="gris" id="deconnexion">Se déconnecter</button>
   </div>
 </div>
+<div id="moderateurs"></div>
 <div id="messages"></div>
 <div id="stats"></div>
 <div id="ingredients-proposes"></div>

@@ -37,6 +37,7 @@ Sur /admin : valider, refuser ou supprimer les recettes, relancer la mise à jou
 - En-têtes de sécurité sur toutes les réponses (CSP stricte, anti-iframe, nosniff, no-referrer…).
 - Administration : jeton comparé en temps constant, blocage 15 min après 10 essais ratés.
 - Envois limités (10 recettes/heure/adresse, 64 Ko), délai max 20 s par requête.
+- Modérateurs : l'administrateur crée des accès nominatifs (page admin, « Modérateurs »). Un modérateur vérifie, corrige, valide ou refuse recettes et ingrédients ; il ne voit ni statistiques, ni messages, ni mise à jour du site, et ne supprime rien. Seule l'empreinte SHA-256 de son jeton est gardée ; chaque action est notée dans un journal.
 - Statistiques anonymes (page admin) : seulement des compteurs par jour (visiteurs, région et département choisis dans l'appli, site d'origine, type d'appareil). Un visiteur est reconnu le temps d'une journée par une empreinte salée gardée en mémoire ; le sel change chaque jour et n'est jamais écrit. Aucune IP ni cookie. Compteurs effacés après 400 jours.
 - Mise en ligne avec HTTPS : voir [`../deploiement/DEPLOIEMENT.md`](../deploiement/DEPLOIEMENT.md).
 

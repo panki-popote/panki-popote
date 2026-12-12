@@ -5,8 +5,13 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 let jeton=sessionStorage.getItem("panki.admin")||""; $("#jeton").value=jeton;
 function sauver(){jeton=$("#jeton").value.trim();sessionStorage.setItem("panki.admin",jeton);charger();}
 async function api(url,methode="GET",corps){const h={"x-panki-admin":jeton};if(corps)h["Content-Type"]="application/json";const r=await fetch(url,{method:methode,headers:h,body:corps?JSON.stringify(corps):undefined});if(!r.ok)throw new Error((await r.json()).erreur||r.status);return r.json();}
+let role="admin";
 async function charger(){
   try{
+    const moi=await api("/api/admin/moi");
+    role=moi.role;
+    document.body.classList.toggle("role-mod",role!=="admin");
+    $("#qui").innerHTML=role==="admin"?"Connecté en <strong>administrateur</strong>.":`Connecté en modérateur : <strong>${esc(moi.nom)}</strong>. Tu peux vérifier, corriger, valider ou refuser les recettes et les ingrédients proposés.`;
     const d=await api("/api/admin/recettes");
     $("#etat").textContent="Prix Open Prices mis à jour le : "+(d.prix_date||"jamais");
     afficherVersion(d);
@@ -15,10 +20,10 @@ async function charger(){
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
     $("#liste").innerHTML=`<p class="aide"><button class="gris" data-tout="1">Tout déplier</button><button class="gris" data-tout="0">Tout replier</button></p><h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
-    chargerStats();
     chargerIngredients();
-    chargerMessages();
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#outils").hidden=true;}
+    if(role==="admin"){chargerStats();chargerMessages();chargerModerateurs();}
+    else{$("#stats").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";}
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";$("#outils").hidden=true;}
 }
 // ---- statistiques anonymes (compteurs, sans IP ni cookie)
 const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
@@ -50,7 +55,7 @@ function carte(x){
   <ol>${(r.etapes||[]).map(e=>"<li>"+esc(e)+"</li>").join("")}</ol>
   <button class="gris" data-editer="${x.id}">✏️ Modifier</button>
   ${x.statut==="attente"?`<button data-id="${x.id}" data-act="valider">Valider</button><button class="non" data-id="${x.id}" data-act="refuser">Refuser</button>`
-   :`<button class="non" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</details>`;
+   :`<button class="non admin-seul" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</details>`;
 }
 // recettes dépliées : gardées d'un rechargement de la liste à l'autre
 const ouvertes=new Set();
@@ -114,6 +119,38 @@ document.getElementById("liste").addEventListener("click",e=>{
   if(pl){const carte=pl.closest(".carte"),x=recettesAdmin.get(+carte.dataset.edition);carte.querySelector(".lignes").insertAdjacentHTML("beforeend",ligneEdition(catalogue(x.donnees.ingredients),"",""));}
 },true);
 
+// ---- modérateurs (administrateur seulement)
+async function chargerModerateurs(){
+  try{
+    const d=await api("/api/admin/moderateurs");
+    $("#moderateurs").innerHTML=`<details class="carte" ${d.moderateurs.length?"":"open"}><summary><strong>👥 Modérateurs (${d.moderateurs.filter(m=>m.actif).length} actifs)</strong></summary>
+      <p class="aide">Un modérateur se connecte ici avec son propre jeton. Il peut vérifier, corriger, valider ou refuser les recettes et les ingrédients proposés. Il ne voit ni les statistiques, ni les messages, ni la mise à jour du site, et ne peut rien supprimer.</p>
+      <p><input id="nom-mod" placeholder="Prénom ou pseudo" maxlength="60" style="width:220px"> <button id="creer-mod">Créer un accès</button></p>
+      <div id="jeton-neuf"></div>
+      ${d.moderateurs.map(m=>`<div class="ligne"><span>${esc(m.nom)} <small class="aide">depuis le ${esc(m.cree)}${m.actif?"":" · révoqué"}</small></span>
+        ${m.actif?`<button class="non" data-mod="${m.id}" data-mod-act="revoquer">Révoquer</button>`:`<button class="gris" data-mod="${m.id}" data-mod-act="reactiver">Réactiver</button><button class="non" data-mod="${m.id}" data-mod-act="supprimer">Supprimer</button>`}</div>`).join("")}
+      <h3>Journal</h3>
+      ${d.journal.length?d.journal.map(j=>`<div class="aide">${esc(j.date)} · <strong>${esc(j.qui)}</strong> ${esc(j.action)} « ${esc(j.cible)} »</div>`).join(""):'<p class="aide">Rien pour l\'instant.</p>'}
+    </details>`;
+  }catch(e){$("#moderateurs").innerHTML='<p class="aide">Modérateurs indisponibles : '+esc(e.message)+'</p>';}
+}
+document.getElementById("moderateurs").addEventListener("click",async e=>{
+  if(e.target.id==="creer-mod"){
+    const nom=$("#nom-mod").value.trim();if(!nom){alert("Donne un prénom ou un pseudo.");return;}
+    try{const r=await api("/api/admin/moderateurs","POST",{nom});
+      await chargerModerateurs();
+      $("#moderateurs details").open=true;
+      $("#jeton-neuf").innerHTML=`<p>Jeton de <strong>${esc(r.nom)}</strong>, à lui transmettre par un moyen sûr. <strong>Il ne sera plus jamais affiché</strong> : s'il est perdu, révoque l'accès et crée-en un autre.</p><div class="jeton-neuf">${esc(r.jeton)}</div><p class="aide">Il se connecte sur cette même page (/admin) avec ce jeton.</p>`;
+    }catch(err){alert(err.message);}
+    return;
+  }
+  const b=e.target.closest("[data-mod]");if(!b)return;
+  const a=b.dataset.modAct;
+  if(a==="revoquer"&&!confirm("Révoquer cet accès ? Le modérateur ne pourra plus se connecter."))return;
+  if(a==="supprimer"&&!confirm("Supprimer définitivement cet accès ?"))return;
+  try{await api(`/api/admin/moderateurs/${b.dataset.mod}/${a}`,"POST");chargerModerateurs();}catch(err){alert(err.message);}
+});
+
 // ---- boîte à suggestions
 const GENRES={idee:"💡 Idée",avis:"⭐ Avis",probleme:"🐞 Problème",autre:"💬 Autre"};
 async function chargerMessages(){
@@ -162,7 +199,7 @@ async function chargerIngredients(){
       +(d.attente.map(ficheProposee).join("")||'<p class="aide">Aucune proposition en attente.</p>')
       +`<details class="carte"><summary><strong>Références de la communauté (${d.references.length})</strong></summary>
         <p class="aide">Ingrédients validés, envoyés à tous les utilisateurs en plus de la base de l'appli.</p>
-        ${d.references.map(i=>`<div class="ligne"><span>${esc(i.nom)} <small class="aide">${esc(i.unite)} · ${i.conv} € / bio ${i.bio} €${(i.op||[]).length?" · Open Prices : "+esc(i.op.join(", ")):""}</small></span><button class="non" data-retirer-ref="${esc(i.id)}">Retirer</button></div>`).join("")||'<p class="aide">Aucune pour l\'instant.</p>'}</details>`;
+        ${d.references.map(i=>`<div class="ligne"><span>${esc(i.nom)} <small class="aide">${esc(i.unite)} · ${i.conv} € / bio ${i.bio} €${(i.op||[]).length?" · Open Prices : "+esc(i.op.join(", ")):""}</small></span><button class="non admin-seul" data-retirer-ref="${esc(i.id)}">Retirer</button></div>`).join("")||'<p class="aide">Aucune pour l\'instant.</p>'}</details>`;
   }catch(e){$("#ingredients-proposes").innerHTML='<p class="aide">Ingrédients indisponibles : '+esc(e.message)+'</p>';}
 }
 async function actionIngredient(carte,act){

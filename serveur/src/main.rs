@@ -265,6 +265,11 @@ fn ouvrir_base(chemin: &str) -> Connection {
          CREATE INDEX IF NOT EXISTS releves_ing ON releves (ingredient);
          CREATE TABLE IF NOT EXISTS ingredients_proposes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, donnees TEXT NOT NULL, statut TEXT NOT NULL, cree INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS moderateurs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT NOT NULL, empreinte TEXT NOT NULL UNIQUE,
+            actif INTEGER NOT NULL DEFAULT 1, cree INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS journal (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date INTEGER NOT NULL, qui TEXT NOT NULL, action TEXT NOT NULL, cible TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT, genre TEXT NOT NULL, texte TEXT NOT NULL, contact TEXT,
             cree INTEGER NOT NULL, lu INTEGER NOT NULL DEFAULT 0);
@@ -643,8 +648,29 @@ async fn liste_releves(State(app): State<S>, Query(q): Query<ZoneQ>) -> Response
 }
 
 // ---------------------------------------------------------------- administration
-/// Vérifie le jeton ; après 10 échecs, l'adresse est bloquée 15 minutes
-fn controle_admin(app: &App, h: &HeaderMap, adr: SocketAddr) -> Result<(), Response> {
+/// Qui parle à l'administration : l'administrateur (jeton du serveur) ou un modérateur (jeton qu'il
+/// a reçu, dont seule l'empreinte SHA-256 est gardée en base).
+#[derive(Clone)]
+enum Role {
+    Admin,
+    Moderateur(String),
+}
+impl Role {
+    fn nom(&self) -> String {
+        match self {
+            Role::Admin => "administrateur".into(),
+            Role::Moderateur(n) => n.clone(),
+        }
+    }
+}
+
+fn empreinte(jeton: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(jeton.as_bytes()).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Vérifie le jeton (administrateur ou modérateur) ; après 10 échecs, l'adresse est bloquée 15 minutes
+fn identifier(app: &App, h: &HeaderMap, adr: SocketAddr) -> Result<Role, Response> {
     let ip = ip_client(app, h, adr);
     let mut echecs = app.echecs_admin.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((n, depuis)) = echecs.get(&ip) {
@@ -652,10 +678,17 @@ fn controle_admin(app: &App, h: &HeaderMap, adr: SocketAddr) -> Result<(), Respo
             return Err(erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'essais, réessaie dans 15 minutes"));
         }
     }
-    let fourni = h.get("x-panki-admin").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let fourni = h.get("x-panki-admin").and_then(|v| v.to_str().ok()).unwrap_or("").trim();
     if egal_temps_constant(fourni.as_bytes(), app.admin.as_bytes()) {
         echecs.remove(&ip);
-        return Ok(());
+        return Ok(Role::Admin);
+    }
+    if fourni.starts_with("mod_") && fourni.len() <= 80 {
+        let nom: Option<String> = app.base().query_row("SELECT nom FROM moderateurs WHERE empreinte=?1 AND actif=1", [empreinte(fourni)], |r| r.get(0)).optional().unwrap_or(None);
+        if let Some(nom) = nom {
+            echecs.remove(&ip);
+            return Ok(Role::Moderateur(nom));
+        }
     }
     let e = echecs.entry(ip.clone()).or_insert((0, Instant::now()));
     if e.1.elapsed() >= BLOCAGE_ADMIN {
@@ -672,6 +705,26 @@ fn controle_admin(app: &App, h: &HeaderMap, adr: SocketAddr) -> Result<(), Respo
     Err(erreur(StatusCode::UNAUTHORIZED, "jeton invalide"))
 }
 
+/// Réservé à l'administrateur
+fn controle_admin(app: &App, h: &HeaderMap, adr: SocketAddr) -> Result<(), Response> {
+    match identifier(app, h, adr)? {
+        Role::Admin => Ok(()),
+        Role::Moderateur(_) => Err(erreur(StatusCode::FORBIDDEN, "réservé à l'administrateur")),
+    }
+}
+
+/// Note qui a fait quoi (validations, refus, modifications)
+fn journal(c: &Connection, qui: &Role, action: &str, cible: &str) {
+    let cible: String = cible.chars().take(120).collect();
+    let _ = c.execute("INSERT INTO journal (date, qui, action, cible) VALUES (?1, ?2, ?3, ?4)", params![maintenant() as i64, qui.nom(), action, cible]);
+    let _ = c.execute("DELETE FROM journal WHERE id <= (SELECT MAX(id) FROM journal) - 2000", []);
+}
+
+fn nom_recette(c: &Connection, id: i64) -> String {
+    c.query_row("SELECT donnees FROM recettes WHERE id=?1", [id], |r| r.get::<_, String>(0)).optional().ok().flatten()
+        .and_then(|d| serde_json::from_str::<Value>(&d).ok()).and_then(|v| v["recette"]["nom"].as_str().map(String::from)).unwrap_or_else(|| format!("recette {id}"))
+}
+
 async fn page_admin() -> Response {
     let mut r = Html(include_str!("admin.html")).into_response();
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -683,7 +736,7 @@ async fn script_admin() -> Response {
 }
 
 async fn admin_liste(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
-    if let Err(r) = controle_admin(&app, &h, adr) {
+    if let Err(r) = identifier(&app, &h, adr) {
         return r;
     }
     let c = app.base();
@@ -700,10 +753,15 @@ async fn admin_liste(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketA
 }
 
 async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>, corps: Option<Json<Value>>) -> Response {
-    if let Err(r) = controle_admin(&app, &h, adr) {
-        return r;
+    let role = match identifier(&app, &h, adr) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    if action == "supprimer" && !matches!(role, Role::Admin) {
+        return erreur(StatusCode::FORBIDDEN, "seul l'administrateur supprime une recette publiée");
     }
     let c = app.base();
+    let nom = nom_recette(&c, id);
     let t = maintenant() as i64;
     match action.as_str() {
         "valider" => {
@@ -743,6 +801,8 @@ async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<Socket
         }
         _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
     }
+    let verbe = match action.as_str() { "valider" => "a validé la recette", "refuser" => "a refusé la recette", "modifier" => "a modifié la recette", _ => "a supprimé la recette" };
+    journal(&c, &role, verbe, &nom);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -773,7 +833,7 @@ async fn admin_stats(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketA
 }
 
 async fn admin_ingredients(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
-    if let Err(r) = controle_admin(&app, &h, adr) {
+    if let Err(r) = identifier(&app, &h, adr) {
         return r;
     }
     let c = app.base();
@@ -787,8 +847,12 @@ async fn admin_ingredients(State(app): State<S>, ConnectInfo(adr): ConnectInfo<S
 
 /// valider (avec corrections éventuelles dans le corps), refuser ; ou retirer une référence
 async fn admin_ingredient_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(String, String)>, corps: Option<Json<Value>>) -> Response {
-    if let Err(r) = controle_admin(&app, &h, adr) {
-        return r;
+    let role = match identifier(&app, &h, adr) {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    if action == "retirer" && !matches!(role, Role::Admin) {
+        return erreur(StatusCode::FORBIDDEN, "seul l'administrateur retire une référence");
     }
     let c = app.base();
     match action.as_str() {
@@ -809,13 +873,18 @@ async fn admin_ingredient_action(State(app): State<S>, ConnectInfo(adr): Connect
             let Some(propre) = nettoyer_ingredient(&v) else { return erreur(StatusCode::BAD_REQUEST, "ingrédient incomplet (nom, unité, prix)") };
             c.execute("INSERT OR REPLACE INTO ingredients (id, donnees) VALUES (?1, ?2)", params![propre["id"].as_str().unwrap_or(""), propre.to_string()]).unwrap();
             c.execute("UPDATE ingredients_proposes SET statut='validee', donnees=?2 WHERE id=?1", params![num, propre.to_string()]).unwrap();
+            journal(&c, &role, "a validé l'ingrédient", propre["nom"].as_str().unwrap_or(""));
         }
         "refuser" => {
             let Ok(num) = id.parse::<i64>() else { return erreur(StatusCode::BAD_REQUEST, "numéro invalide") };
+            let nom: String = c.query_row("SELECT donnees FROM ingredients_proposes WHERE id=?1", [num], |r| r.get::<_, String>(0)).optional().ok().flatten()
+                .and_then(|d| serde_json::from_str::<Value>(&d).ok()).and_then(|v| v["nom"].as_str().map(String::from)).unwrap_or_default();
             c.execute("UPDATE ingredients_proposes SET statut='refusee' WHERE id=?1", [num]).unwrap();
+            journal(&c, &role, "a refusé l'ingrédient", &nom);
         }
         "retirer" => {
             c.execute("DELETE FROM ingredients WHERE id=?1", [&id]).unwrap();
+            journal(&c, &role, "a retiré la référence", &id);
         }
         _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
     }
@@ -843,6 +912,57 @@ async fn admin_message_action(State(app): State<S>, ConnectInfo(adr): ConnectInf
         "lu" => { c.execute("UPDATE messages SET lu=1 WHERE id=?1", [id]).unwrap(); }
         "nonlu" => { c.execute("UPDATE messages SET lu=0 WHERE id=?1", [id]).unwrap(); }
         "supprimer" => { c.execute("DELETE FROM messages WHERE id=?1", [id]).unwrap(); }
+        _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+/// Qui est connecté (l'interface s'adapte : un modérateur ne voit que la modération)
+async fn admin_moi(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    match identifier(&app, &h, adr) {
+        Ok(Role::Admin) => Json(json!({ "role": "admin", "nom": "administrateur" })).into_response(),
+        Ok(Role::Moderateur(n)) => Json(json!({ "role": "moderateur", "nom": n })).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn admin_moderateurs(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    let mods: Vec<Value> = c.prepare("SELECT id, nom, actif, cree FROM moderateurs ORDER BY actif DESC, nom").unwrap()
+        .query_map([], |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "nom": r.get::<_, String>(1)?, "actif": r.get::<_, i64>(2)? != 0, "cree": date_iso(r.get::<_, i64>(3)? as u64) })))
+        .unwrap().filter_map(|x| x.ok()).collect();
+    let jr: Vec<Value> = c.prepare("SELECT date, qui, action, cible FROM journal ORDER BY id DESC LIMIT 100").unwrap()
+        .query_map([], |r| Ok(json!({ "date": date_iso(r.get::<_, i64>(0)? as u64), "qui": r.get::<_, String>(1)?, "action": r.get::<_, String>(2)?, "cible": r.get::<_, String>(3)? })))
+        .unwrap().filter_map(|x| x.ok()).collect();
+    Json(json!({ "moderateurs": mods, "journal": jr })).into_response()
+}
+
+/// Crée un accès modérateur : le jeton n'est montré qu'une fois, seule son empreinte est gardée
+async fn admin_creer_moderateur(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Json(corps): Json<Value>) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let Some(nom) = texte(&corps["nom"], 60) else { return erreur(StatusCode::BAD_REQUEST, "donne un nom (60 caractères au plus)") };
+    let jeton = format!("mod_{}", jeton_aleatoire());
+    let c = app.base();
+    c.execute("INSERT INTO moderateurs (nom, empreinte, actif, cree) VALUES (?1, ?2, 1, ?3)", params![nom, empreinte(&jeton), maintenant() as i64]).unwrap();
+    journal(&c, &Role::Admin, "a créé l'accès modérateur", &nom);
+    Json(json!({ "ok": true, "nom": nom, "jeton": jeton })).into_response()
+}
+
+async fn admin_moderateur_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    let nom: String = c.query_row("SELECT nom FROM moderateurs WHERE id=?1", [id], |r| r.get(0)).optional().unwrap().unwrap_or_default();
+    match action.as_str() {
+        "revoquer" => { c.execute("UPDATE moderateurs SET actif=0 WHERE id=?1", [id]).unwrap(); journal(&c, &Role::Admin, "a révoqué l'accès de", &nom); }
+        "reactiver" => { c.execute("UPDATE moderateurs SET actif=1 WHERE id=?1", [id]).unwrap(); journal(&c, &Role::Admin, "a réactivé l'accès de", &nom); }
+        "supprimer" => { c.execute("DELETE FROM moderateurs WHERE id=?1", [id]).unwrap(); journal(&c, &Role::Admin, "a supprimé l'accès de", &nom); }
         _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
     }
     Json(json!({ "ok": true })).into_response()
@@ -1111,6 +1231,9 @@ async fn main() {
         .route("/api/admin/maj", post(admin_maj_site))
         .route("/api/admin/ingredients", get(admin_ingredients))
         .route("/api/admin/messages", get(admin_messages))
+        .route("/api/admin/moi", get(admin_moi))
+        .route("/api/admin/moderateurs", get(admin_moderateurs).post(admin_creer_moderateur))
+        .route("/api/admin/moderateurs/{id}/{action}", post(admin_moderateur_action))
         .route("/api/admin/messages/{id}/{action}", post(admin_message_action))
         .route("/api/admin/ingredients/{id}/{action}", post(admin_ingredient_action))
         // tout le reste : uniquement les fichiers de l'appli listés dans FICHIERS_APP
