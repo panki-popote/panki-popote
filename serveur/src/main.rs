@@ -263,6 +263,8 @@ fn ouvrir_base(chemin: &str) -> Connection {
             ingredient TEXT NOT NULL, prix REAL NOT NULL, bio INTEGER NOT NULL,
             lat REAL, lon REAL, region TEXT, magasin TEXT, ville TEXT, date TEXT);
          CREATE INDEX IF NOT EXISTS releves_ing ON releves (ingredient);
+         CREATE TABLE IF NOT EXISTS ingredients_proposes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, donnees TEXT NOT NULL, statut TEXT NOT NULL, cree INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS stats (
             jour TEXT NOT NULL, cle TEXT NOT NULL, valeur TEXT NOT NULL, n INTEGER NOT NULL,
             PRIMARY KEY (jour, cle, valeur));",
@@ -325,7 +327,40 @@ fn nettoyer_ingredient(i: &Value) -> Option<Value> {
         "rayon": texte(&i["rayon"], 40).unwrap_or_else(|| "Autre".into()),
         "prio": nombre(&i["prio"], 1.0, 3.0).unwrap_or(2.0),
         "type": i["type"].as_str().filter(|t| ["vegetal", "oeuf", "laitier", "poisson", "viande", "porc"].contains(t)).unwrap_or("vegetal"),
+        "theme": i["theme"].as_str().filter(|t| THEMES_ING.contains(t)),
+        "forme": texte(&i["forme"], 40),
+        // catégories Open Prices (ex. en:tempeh) : le serveur ira y chercher des prix réels chaque jour
+        "op": i["op"].as_array().map(|a| a.iter().filter_map(|t| t.as_str()).filter(|t| tag_op_valide(t)).take(3).map(Value::from).collect::<Vec<_>>()).unwrap_or_default(),
     }))
+}
+
+const THEMES_ING: &[&str] = &["legumes", "fruits", "aromates", "feculents", "pains", "legumineuses", "viandes", "poissons", "laitiers", "vegetal", "condiments", "sucre", "autres"];
+
+fn tag_op_valide(t: &str) -> bool {
+    t.len() <= 60 && t.starts_with("en:") && t[3..].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && t.len() > 3
+}
+
+/// Nom simplifié pour repérer les doublons (« Pak choï » = « pak choi »)
+fn cle_nom(s: &str) -> String {
+    s.to_lowercase().chars().map(|c| match c {
+        'à' | 'â' | 'ä' => 'a', 'é' | 'è' | 'ê' | 'ë' => 'e', 'î' | 'ï' => 'i', 'ô' | 'ö' => 'o', 'ù' | 'û' | 'ü' => 'u', 'ç' => 'c', 'œ' => 'o',
+        c => c,
+    }).filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+/// 10 envois par heure et par adresse (recettes et ingrédients confondus)
+fn envoi_autorise(app: &App, ip: String) -> bool {
+    let mut e = app.envois.lock().unwrap_or_else(|x| x.into_inner());
+    if e.len() > 5000 {
+        e.retain(|_, l| l.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
+    }
+    let liste = e.entry(ip).or_default();
+    liste.retain(|t| t.elapsed() < Duration::from_secs(3600));
+    if liste.len() >= ENVOIS_PAR_HEURE {
+        return false;
+    }
+    liste.push(Instant::now());
+    true
 }
 
 // ---------------------------------------------------------------- routes publiques
@@ -365,20 +400,8 @@ async fn envoyer_recette(
     entetes: HeaderMap,
     Json(corps): Json<Value>,
 ) -> Response {
-    // limite simple : 10 envois par heure et par adresse
-    let ip = ip_client(&app, &entetes, adr);
-    {
-        let mut e = app.envois.lock().unwrap_or_else(|x| x.into_inner());
-        if e.len() > 5000 {
-            // ménage : on oublie les adresses sans envoi récent
-            e.retain(|_, l| l.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
-        }
-        let liste = e.entry(ip).or_default();
-        liste.retain(|t| t.elapsed() < Duration::from_secs(3600));
-        if liste.len() >= ENVOIS_PAR_HEURE {
-            return erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'envois, réessaie dans une heure");
-        }
-        liste.push(Instant::now());
+    if !envoi_autorise(&app, ip_client(&app, &entetes, adr)) {
+        return erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'envois, réessaie dans une heure");
     }
     let recette = match nettoyer_recette(&corps["recette"]) {
         Ok(r) => r,
@@ -391,6 +414,42 @@ async fn envoyer_recette(
     c.execute("INSERT INTO recettes (donnees, statut, cree, modifie) VALUES (?1, 'attente', ?2, ?2)", params![donnees, t]).unwrap();
     let id = c.last_insert_rowid();
     Json(json!({ "ok": true, "id": format!("partage_{id}"), "statut": "attente" })).into_response()
+}
+
+/// Un utilisateur propose ses ingrédients « maison » pour qu'ils deviennent des références pour tous
+async fn proposer_ingredients(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, entetes: HeaderMap, Json(corps): Json<Value>) -> Response {
+    if !envoi_autorise(&app, ip_client(&app, &entetes, adr)) {
+        return erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'envois, réessaie dans une heure");
+    }
+    let liste: Vec<Value> = corps["ingredients"].as_array().map(|a| a.iter().take(20).filter_map(nettoyer_ingredient).collect()).unwrap_or_default();
+    if liste.is_empty() {
+        return erreur(StatusCode::BAD_REQUEST, "aucun ingrédient valable");
+    }
+    let c = app.base();
+    // noms déjà connus : références validées et propositions en attente
+    let mut connus: HashSet<String> = HashSet::new();
+    let mut ids: HashSet<String> = HashSet::new();
+    for d in c.prepare("SELECT donnees FROM ingredients").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(|x| x.ok())
+        .chain(c.prepare("SELECT donnees FROM ingredients_proposes WHERE statut='attente'").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(|x| x.ok()))
+    {
+        if let Ok(v) = serde_json::from_str::<Value>(&d) {
+            connus.insert(cle_nom(v["nom"].as_str().unwrap_or("")));
+            ids.insert(v["id"].as_str().unwrap_or("").to_string());
+        }
+    }
+    let (mut neufs, mut deja) = (0, 0);
+    let t = maintenant() as i64;
+    for i in liste {
+        let cle = cle_nom(i["nom"].as_str().unwrap_or(""));
+        if connus.contains(&cle) || ids.contains(i["id"].as_str().unwrap_or("")) {
+            deja += 1;
+            continue;
+        }
+        connus.insert(cle);
+        c.execute("INSERT INTO ingredients_proposes (donnees, statut, cree) VALUES (?1, 'attente', ?2)", params![i.to_string(), t]).unwrap();
+        neufs += 1;
+    }
+    Json(json!({ "ok": true, "proposes": neufs, "deja": deja })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -657,6 +716,56 @@ async fn admin_stats(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketA
     Json(json!({ "jours": jours, "repartition": repart, "visiteurs_total": total })).into_response()
 }
 
+async fn admin_ingredients(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    let attente: Vec<Value> = c.prepare("SELECT id, donnees, cree FROM ingredients_proposes WHERE statut='attente' ORDER BY id").unwrap()
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).unwrap().filter_map(|x| x.ok())
+        .map(|(id, d, t)| json!({ "id": id, "cree": date_iso(t as u64), "donnees": serde_json::from_str::<Value>(&d).unwrap_or(Value::Null) })).collect();
+    let references: Vec<Value> = c.prepare("SELECT donnees FROM ingredients ORDER BY id").unwrap()
+        .query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(|x| x.ok()).filter_map(|d| serde_json::from_str(&d).ok()).collect();
+    Json(json!({ "attente": attente, "references": references })).into_response()
+}
+
+/// valider (avec corrections éventuelles dans le corps), refuser ; ou retirer une référence
+async fn admin_ingredient_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(String, String)>, corps: Option<Json<Value>>) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    match action.as_str() {
+        "valider" => {
+            let Ok(num) = id.parse::<i64>() else { return erreur(StatusCode::BAD_REQUEST, "numéro invalide") };
+            let d: Option<String> = c.query_row("SELECT donnees FROM ingredients_proposes WHERE id=?1", [num], |r| r.get(0)).optional().unwrap();
+            let Some(d) = d else { return erreur(StatusCode::NOT_FOUND, "proposition inconnue") };
+            let mut v: Value = serde_json::from_str(&d).unwrap_or(Value::Null);
+            if let Some(Json(modifs)) = corps {
+                if let (Some(o), Some(m)) = (v.as_object_mut(), modifs.as_object()) {
+                    for (k, val) in m {
+                        if k != "id" {
+                            o.insert(k.clone(), val.clone());
+                        }
+                    }
+                }
+            }
+            let Some(propre) = nettoyer_ingredient(&v) else { return erreur(StatusCode::BAD_REQUEST, "ingrédient incomplet (nom, unité, prix)") };
+            c.execute("INSERT OR REPLACE INTO ingredients (id, donnees) VALUES (?1, ?2)", params![propre["id"].as_str().unwrap_or(""), propre.to_string()]).unwrap();
+            c.execute("UPDATE ingredients_proposes SET statut='validee', donnees=?2 WHERE id=?1", params![num, propre.to_string()]).unwrap();
+        }
+        "refuser" => {
+            let Ok(num) = id.parse::<i64>() else { return erreur(StatusCode::BAD_REQUEST, "numéro invalide") };
+            c.execute("UPDATE ingredients_proposes SET statut='refusee' WHERE id=?1", [num]).unwrap();
+        }
+        "retirer" => {
+            c.execute("DELETE FROM ingredients WHERE id=?1", [&id]).unwrap();
+        }
+        _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
 /// Le bouton « Mettre à jour le site » : on ne fait que poser un fichier de demande.
 /// Un service système séparé (panki-maj.path) le voit et lance la mise à jour depuis GitHub.
 /// Le serveur ne choisit ni la commande ni la provenance du code.
@@ -788,7 +897,19 @@ async fn maj_prix(app: S) {
         Err(e) => return eprintln!("[prix] client HTTP : {e}"),
     };
     let limite = date_iso(maintenant() - 730 * 86400);
-    let cats = app.categories.as_object().cloned().unwrap_or_default();
+    let mut cats = app.categories.as_object().cloned().unwrap_or_default();
+    // + les catégories Open Prices indiquées pour les ingrédients validés depuis l'administration
+    {
+        let c = app.base();
+        let refs: Vec<String> = c.prepare("SELECT donnees FROM ingredients").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(|x| x.ok()).collect();
+        for d in refs {
+            let Ok(v) = serde_json::from_str::<Value>(&d) else { continue };
+            let (Some(iid), Some(tags)) = (v["id"].as_str(), v["op"].as_array()) else { continue };
+            if !tags.is_empty() && !cats.contains_key(iid) {
+                cats.insert(iid.to_string(), json!({ "unite": v["unite"], "tags": tags }));
+            }
+        }
+    }
     let mut resultats: Vec<(String, Brut)> = vec![];
     for (ing, def) in &cats {
         let par_unite = match def["unite"].as_str() {
@@ -895,6 +1016,7 @@ async fn main() {
         .route("/api/sante", get(sante))
         .route("/api/regions", get(regions))
         .route("/api/recettes", get(recettes_validees).post(envoyer_recette))
+        .route("/api/ingredients", post(proposer_ingredients))
         .route("/api/prix", get(prix))
         .route("/api/releves", get(liste_releves))
         .route("/admin", get(page_admin))
@@ -904,6 +1026,8 @@ async fn main() {
         .route("/api/admin/prix", post(admin_maj_prix))
         .route("/api/admin/stats", get(admin_stats))
         .route("/api/admin/maj", post(admin_maj_site))
+        .route("/api/admin/ingredients", get(admin_ingredients))
+        .route("/api/admin/ingredients/{id}/{action}", post(admin_ingredient_action))
         // tout le reste : uniquement les fichiers de l'appli listés dans FICHIERS_APP
         .fallback(get(fichier_app))
         .layer(middleware::from_fn_with_state(app.clone(), entetes_securite))

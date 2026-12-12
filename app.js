@@ -42,6 +42,7 @@ const state = {
   partagees: LS.get("partagees", { recettes: [], ingredients: [] }),
   prixServeur: LS.get("prixServeur", null),
   envois: LS.get("envois", {}),          // id recette maison -> { id serveur, date }
+  proposes: LS.get("proposes", []),     // ingrédients maison proposés à la communauté (en attente de validation)
   regions: LS.get("regions", []),
   etatServeur: "",
 };
@@ -63,6 +64,7 @@ function sauver() {
   LS.set("partagees", state.partagees);
   LS.set("prixServeur", state.prixServeur);
   LS.set("envois", state.envois);
+  LS.set("proposes", state.proposes);
   LS.set("regions", state.regions);
 }
 
@@ -528,6 +530,7 @@ function remplirLigne(ligne, id) {
 // ---------- Sélecteur d'ingrédients : thème > forme > ingrédient, avec recherche ----------
 function classementDe(i) {
   if (CLASSEMENT[i.id]) return CLASSEMENT[i.id];
+  if (i.theme && THEMES.some(t => t[0] === i.theme)) { const t = THEMES.find(x => x[0] === i.theme); return [i.theme, t[3].includes(i.forme) ? i.forme : t[3][0]]; }
   if (i.type === "poisson") return ["poissons", "Autres"];
   if (i.type === "porc") return ["viandes", "Porc et charcuterie"];
   if (i.type === "viande") return ["viandes", "Autres"];
@@ -700,6 +703,7 @@ function formulaireIngredients() {
     <p class="aide">Remplis autant de fiches que tu veux. Le prix bio est facultatif (sinon : prix conventionnel × 1,5). Les fiches vides sont ignorées.</p>
     <div id="fiches">${ficheIngredient()}${ficheIngredient()}${ficheIngredient()}</div>
     <div class="btns"><button class="btn secondaire petit" data-action="fiche-plus">+ une fiche</button></div>
+    ${state.serveur ? `<label class="case"><input type="checkbox" id="proposer-tous" checked> Proposer aussi ces ingrédients à toute la communauté (ils deviendront des références après vérification)</label>` : ""}
     <div class="btns"><button class="btn" data-action="enregistrer-ingredients">Enregistrer</button></div>`);
   $("#fiches .fi-nom").focus();
 }
@@ -709,7 +713,9 @@ function enregistrerIngredients() {
   if (err) { toast(err); return; }
   if (!lus.length) { toast("Remplis au moins une fiche."); return; }
   const res = lus.map(creerIngredient);
+  const proposer = $("#proposer-tous") && $("#proposer-tous").checked;
   sauver(); fermerModale();
+  if (proposer) { const neufsIds = res.filter(r => !r.existait).map(r => r.id); if (neufsIds.length) proposerIngredients(neufsIds); }
   const neufs = res.filter(r => !r.existait), deja = res.filter(r => r.existait);
   state.ingSurligne = new Set(res.map(r => r.id));
   state.rechercheIng = "";
@@ -722,6 +728,22 @@ function enregistrerIngredients() {
     (deja.length ? `${neufs.length ? " · " : ""}déjà présent${deja.length > 1 ? "s" : ""} : ${deja.map(r => r.nom).join(", ")}` : ""));
   setTimeout(() => { state.ingSurligne = null; document.querySelectorAll(".surligne").forEach(x => x.classList.remove("surligne")); }, 6000);
 }
+// Propose des ingrédients maison au serveur : après validation, ils deviennent des références pour tous
+async function proposerIngredients(ids) {
+  if (!state.serveur) { toast("Pas de serveur configuré (onglet Réglages)."); return; }
+  const liste = state.mesIngredients.filter(i => ids.includes(i.id)).map(i => Object.assign({}, i,
+    state.prix[i.id] && state.prix[i.id].source === "toi" ? { conv: state.prix[i.id].conv ?? i.conv, bio: state.prix[i.id].bio ?? i.bio } : {},
+    { theme: classementDe(i)[0], forme: classementDe(i)[1] }));
+  if (!liste.length) return;
+  try {
+    const r = await apiServeur("/api/ingredients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ingredients: liste }) });
+    for (const i of liste) if (!state.proposes.includes(i.id)) state.proposes.push(i.id);
+    sauver(); rendreIngredients();
+    toast(r.proposes ? `Merci ! ${r.proposes} ingrédient${r.proposes > 1 ? "s" : ""} proposé${r.proposes > 1 ? "s" : ""}, à valider avant de devenir une référence pour tous.` + (r.deja ? ` (${r.deja} déjà connu${r.deja > 1 ? "s" : ""})` : "")
+      : "Déjà connu du serveur ou déjà en attente de vérification.");
+  } catch (e) { toast("Envoi impossible : " + e.message); }
+}
+
 function supprimerIngredient(id) {
   const utilise = state.mesRecettes.filter(r => (r.ingr || []).some(([i]) => i === id));
   if (utilise.length) { toast(`Utilisé dans : ${utilise.map(r => r.nom).join(", ")}. Retire-le d'abord de ces recettes.`); return; }
@@ -796,7 +818,8 @@ function ligneIngredient(i) {
     ? `<a href="#" data-releves="${esc(i.id)}">Open Prices${libelleEchelle(i.echelle)}</a>${i.releves ? ` · ${i.releves.conv + i.releves.bio} relevés` : ""}`
     : i.source === "toi" || i.perso ? "prix saisi par toi" : "estimation";
   return `<div class="ing-ligne${surl ? " surligne" : ""}">
-    <div class="ing-nom"><strong>${esc(i.nom)}</strong>${i.perso ? ' <span class="badge perso">maison</span>' : ""}
+    <div class="ing-nom"><strong>${esc(i.nom)}</strong>${i.perso ? ' <span class="badge perso">maison</span>' : ""}${i.perso && state.proposes.includes(i.id) ? ' <span class="badge">proposé · en attente</span>' : ""}${i.partage ? ' <span class="badge partagee">communauté</span>' : ""}
+      ${i.perso && state.serveur && !state.proposes.includes(i.id) ? `<button class="lien proposer" data-proposer-ing="${esc(i.id)}">📤 Proposer à tout le monde</button>` : ""}
       <small class="aide">par ${esc(i.unite)} · ${source}</small></div>
     <label class="ing-prix">conv.<input type="number" step="0.01" min="0" inputmode="decimal" data-prix="${esc(i.id)}" data-type="conv" value="${i.conv}"></label>
     <label class="ing-prix bio">bio<input type="number" step="0.01" min="0" inputmode="decimal" data-prix="${esc(i.id)}" data-type="bio" value="${i.bio}"></label>
@@ -1051,6 +1074,14 @@ async function synchroniser() {
       apiServeur("/api/regions"),
     ]);
     state.partagees = { recettes: rec.recettes || [], ingredients: rec.ingredients || [] };
+    // un ingrédient proposé puis validé devient une référence : on retire la copie locale
+    const valides = new Set(state.partagees.ingredients.map(i => i.id));
+    const devenus = state.mesIngredients.filter(i => valides.has(i.id) && state.proposes.includes(i.id));
+    if (devenus.length) {
+      state.mesIngredients = state.mesIngredients.filter(i => !devenus.includes(i));
+      state.proposes = state.proposes.filter(id => !valides.has(id));
+      setTimeout(() => toast(`${devenus.map(i => i.nom).join(", ")} : validé${devenus.length > 1 ? "s" : ""}, c'est maintenant une référence pour tout le monde 🎉`), 800);
+    }
     state.prixServeur = prix && prix.prix && Object.keys(prix.prix).length ? prix : null;
     state.regions = regions || [];
     state.etatServeur = `Connecté · ${state.partagees.recettes.length} recette(s) partagée(s) · prix du ${prix.date || "(pas encore calculés)"}`;
@@ -1135,6 +1166,7 @@ document.addEventListener("click", e => {
   else if (d.action === "fiche-plus") { $("#fiches").insertAdjacentHTML("beforeend", ficheIngredient()); $("#fiches .fiche-ing:last-child .fi-nom").focus(); }
   else if (d.action === "enregistrer-ingredients") enregistrerIngredients();
   else if (d.supprimerIng) supprimerIngredient(d.supprimerIng);
+  else if (d.proposerIng) proposerIngredients([d.proposerIng]);
   else if (d.filtreIng) { state.filtreThemeIng = d.filtreIng; rendreIngredients(); }
   else if (d.action === "ligne-ingr") { $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr()); ouvrirChoix($("#f-ingr .f-ligne:last-child")); }
   else if (d.action === "choisir-ing") ouvrirChoix(t.closest(".f-ligne"));

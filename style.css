@@ -236,3 +236,4 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .ing-prix.bio { color: var(--vert); }
 .ing-ligne.surligne { background: #fff4cc; transition: background 1s; }
 .infos-prix summary { cursor: pointer; color: var(--vert); font-size: .9rem; margin-top: 6px; }
+.lien.proposer { display: block; color: var(--vert); font-size: .8rem; padding: 2px 0 0; }

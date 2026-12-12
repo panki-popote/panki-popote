@@ -4,7 +4,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let jeton=sessionStorage.getItem("panki.admin")||""; $("#jeton").value=jeton;
 function sauver(){jeton=$("#jeton").value.trim();sessionStorage.setItem("panki.admin",jeton);charger();}
-async function api(url,methode="GET"){const r=await fetch(url,{method:methode,headers:{"x-panki-admin":jeton}});if(!r.ok)throw new Error((await r.json()).erreur||r.status);return r.json();}
+async function api(url,methode="GET",corps){const h={"x-panki-admin":jeton};if(corps)h["Content-Type"]="application/json";const r=await fetch(url,{method:methode,headers:h,body:corps?JSON.stringify(corps):undefined});if(!r.ok)throw new Error((await r.json()).erreur||r.status);return r.json();}
 async function charger(){
   try{
     const d=await api("/api/admin/recettes");
@@ -15,7 +15,8 @@ async function charger(){
     $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
     chargerStats();
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#outils").hidden=true;}
+    chargerIngredients();
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#outils").hidden=true;}
 }
 // ---- statistiques anonymes (compteurs, sans IP ni cookie)
 const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
@@ -49,6 +50,59 @@ function carte(x){
    :`<button class="non" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</div>`;
 }
 async function act(id,a){try{await api(`/api/admin/recettes/${id}/${a}`,"POST");charger();}catch(e){alert(e.message);}}
+// ---- ingrédients proposés par les utilisateurs -> références pour tous
+const TYPES=[["vegetal","Végétal"],["oeuf","Œuf"],["laitier","Laitier"],["poisson","Poisson"],["viande","Viande (hors porc)"],["porc","Porc"]];
+const opt=(liste,val)=>liste.map(([k,n])=>`<option value="${esc(k)}" ${k===val?"selected":""}>${esc(n)}</option>`).join("");
+function formesDe(th){const t=(typeof THEMES!=="undefined"?THEMES:[]).find(x=>x[0]===th);return t?t[3]:["Tous"];}
+function ficheProposee(x){
+  const i=x.donnees||{},th=i.theme||"autres";
+  const themes=(typeof THEMES!=="undefined"?THEMES:[]).map(t=>[t[0],t[2]+" "+t[1]]);
+  const rayons=["Fruits et légumes","Boucherie","Poissonnerie","Frais","Épicerie","Boulangerie","Surgelés","Autre"].map(r=>[r,r]);
+  return `<div class="carte" data-prop="${x.id}"><strong>${esc(i.nom)}</strong> <span class="aide">· proposé le ${esc(x.cree)}</span>
+  <div class="fiche">
+    <label>Nom<input data-champ="nom" value="${esc(i.nom)}"></label>
+    <label>Unité<select data-champ="unite">${opt([["kg","kg"],["L","L"],["pièce","pièce"]],i.unite)}</select></label>
+    <label>Prix conv. (€)<input data-champ="conv" type="number" step="0.01" value="${esc(i.conv)}"></label>
+    <label>Prix bio (€)<input data-champ="bio" type="number" step="0.01" value="${esc(i.bio)}"></label>
+    <label>Type<select data-champ="type">${opt(TYPES,i.type)}</select></label>
+    <label>Thème<select data-champ="theme" class="choix-theme">${opt(themes,th)}</select></label>
+    <label>Forme<select data-champ="forme">${opt(formesDe(th).map(f=>[f,f]),i.forme)}</select></label>
+    <label>Rayon<select data-champ="rayon">${opt(rayons,i.rayon)}</select></label>
+    <label>Catégorie Open Prices (facultatif)<input data-champ="op" placeholder="ex. en:tempeh" value="${esc((i.op||[]).join(", "))}"></label>
+  </div>
+  <button data-ing-act="valider">Valider comme référence</button><button class="non" data-ing-act="refuser">Refuser</button></div>`;
+}
+async function chargerIngredients(){
+  try{
+    const d=await api("/api/admin/ingredients");
+    $("#ingredients-proposes").innerHTML=`<h2>Ingrédients proposés (${d.attente.length})</h2>`
+      +(d.attente.map(ficheProposee).join("")||'<p class="aide">Aucune proposition en attente.</p>')
+      +`<details class="carte"><summary><strong>Références de la communauté (${d.references.length})</strong></summary>
+        <p class="aide">Ingrédients validés, envoyés à tous les utilisateurs en plus de la base de l'appli.</p>
+        ${d.references.map(i=>`<div class="ligne"><span>${esc(i.nom)} <small class="aide">${esc(i.unite)} · ${i.conv} € / bio ${i.bio} €${(i.op||[]).length?" · Open Prices : "+esc(i.op.join(", ")):""}</small></span><button class="non" data-retirer-ref="${esc(i.id)}">Retirer</button></div>`).join("")||'<p class="aide">Aucune pour l\'instant.</p>'}</details>`;
+  }catch(e){$("#ingredients-proposes").innerHTML='<p class="aide">Ingrédients indisponibles : '+esc(e.message)+'</p>';}
+}
+async function actionIngredient(carte,act){
+  let corps;
+  if(act==="valider"){
+    corps={};carte.querySelectorAll("[data-champ]").forEach(c=>{const k=c.dataset.champ;let v=c.value.trim();
+      if(k==="conv"||k==="bio")v=parseFloat(v.replace(",","."));
+      if(k==="op")v=v?v.split(/[ ,;]+/).filter(Boolean):[];
+      corps[k]=v;});
+  }
+  try{await api(`/api/admin/ingredients/${carte.dataset.prop}/${act}`,"POST",corps);chargerIngredients();}catch(e){alert(e.message);}
+}
+document.getElementById("ingredients-proposes").addEventListener("click",async e=>{
+  const b=e.target.closest("button[data-ing-act]");if(b){actionIngredient(b.closest("[data-prop]"),b.dataset.ingAct);return;}
+  const r=e.target.closest("button[data-retirer-ref]");
+  if(r&&confirm("Retirer cette référence ? Les recettes partagées qui l'utilisent ne seront plus chiffrées correctement.")){
+    try{await api(`/api/admin/ingredients/${encodeURIComponent(r.dataset.retirerRef)}/retirer`,"POST");chargerIngredients();}catch(err){alert(err.message);}}
+});
+document.getElementById("ingredients-proposes").addEventListener("change",e=>{
+  if(!e.target.classList.contains("choix-theme"))return;
+  const f=e.target.closest(".fiche").querySelector('[data-champ="forme"]');f.innerHTML=opt(formesDe(e.target.value).map(x=>[x,x]),"");
+});
+
 // ---- mise à jour du site depuis GitHub
 let attenteMaj=null;
 function afficherVersion(d){
