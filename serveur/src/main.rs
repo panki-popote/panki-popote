@@ -71,6 +71,8 @@ struct App {
     hsts: bool,
     dossier_app: std::path::PathBuf,
     stats: Mutex<StatsJour>,
+    /// dossier de la base : c'est là que la page d'admin dépose une demande de mise à jour
+    dossier_donnees: std::path::PathBuf,
 }
 
 /// Statistiques anonymes du jour. Un visiteur est reconnu par une empreinte (sel du jour + IP + navigateur) :
@@ -595,7 +597,9 @@ async fn admin_liste(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketA
         .filter_map(|x| x.ok())
         .map(|(id, d, s, t)| json!({ "id": id, "statut": s, "cree": date_iso(t as u64), "donnees": serde_json::from_str::<Value>(&d).unwrap_or(Value::Null) }))
         .collect();
-    Json(json!({ "recettes": v, "prix_date": meta(&c, "prix_date") })).into_response()
+    let maj: Value = std::fs::read_to_string(app.dossier_donnees.join("maj-etat.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let demandee = app.dossier_donnees.join("demande-maj").exists();
+    Json(json!({ "recettes": v, "prix_date": meta(&c, "prix_date"), "maj": maj, "maj_demandee": demandee })).into_response()
 }
 
 async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>) -> Response {
@@ -651,6 +655,19 @@ async fn admin_stats(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketA
     }
     let total: i64 = c.query_row("SELECT COALESCE(SUM(n),0) FROM stats WHERE cle='visiteurs'", [], |r| r.get(0)).unwrap_or(0);
     Json(json!({ "jours": jours, "repartition": repart, "visiteurs_total": total })).into_response()
+}
+
+/// Le bouton « Mettre à jour le site » : on ne fait que poser un fichier de demande.
+/// Un service système séparé (panki-maj.path) le voit et lance la mise à jour depuis GitHub.
+/// Le serveur ne choisit ni la commande ni la provenance du code.
+async fn admin_maj_site(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    match std::fs::write(app.dossier_donnees.join("demande-maj"), date_iso(maintenant())) {
+        Ok(_) => Json(json!({ "ok": true, "message": "demande envoyée" })).into_response(),
+        Err(e) => erreur(StatusCode::INTERNAL_SERVER_ERROR, &format!("impossible de poser la demande : {e}")),
+    }
 }
 
 async fn admin_maj_prix(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
@@ -867,6 +884,7 @@ async fn main() {
         db: Mutex::new(db), admin: admin.clone(), categories, envois: Mutex::new(HashMap::new()),
         echecs_admin: Mutex::new(HashMap::new()), proxy, hsts, dossier_app: std::path::PathBuf::from(&dossier_app),
         stats: Mutex::new(StatsJour { jour: String::new(), sel: String::new(), vus: HashSet::new() }),
+        dossier_donnees: std::path::Path::new(&base).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| ".".into()),
     });
     if std::env::var("PANKI_SANS_PRIX").is_err() {
         tokio::spawn(boucle_prix(app.clone()));
@@ -884,6 +902,7 @@ async fn main() {
         .route("/api/admin/recettes/{id}/{action}", post(admin_action))
         .route("/api/admin/prix", post(admin_maj_prix))
         .route("/api/admin/stats", get(admin_stats))
+        .route("/api/admin/maj", post(admin_maj_site))
         // tout le reste : uniquement les fichiers de l'appli listés dans FICHIERS_APP
         .fallback(get(fichier_app))
         .layer(middleware::from_fn_with_state(app.clone(), entetes_securite))

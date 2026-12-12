@@ -9,6 +9,7 @@ async function charger(){
   try{
     const d=await api("/api/admin/recettes");
     $("#etat").textContent="Prix Open Prices mis à jour le : "+(d.prix_date||"jamais");
+    afficherVersion(d);
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
     $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
@@ -47,10 +48,33 @@ function carte(x){
    :`<button class="non" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</div>`;
 }
 async function act(id,a){try{await api(`/api/admin/recettes/${id}/${a}`,"POST");charger();}catch(e){alert(e.message);}}
+// ---- mise à jour du site depuis GitHub
+let attenteMaj=null;
+function afficherVersion(d){
+  const m=d.maj;
+  $("#version").innerHTML=m?`Version en ligne : <strong>${esc(m.version||"?")}</strong> · dernière mise à jour le ${esc(new Date(m.date).toLocaleString("fr-FR"))} ${m.resultat==="ok"?"✔":'<span style="color:#b33">❌ échec (l\'ancienne version tourne toujours)</span>'}`
+    :"Version en ligne : pas encore de mise à jour faite depuis cette page.";
+  if(d.maj_demandee&&!attenteMaj)$("#version").innerHTML+=" · ⏳ mise à jour en cours…";
+}
+async function majSite(){
+  if(!confirm("Récupérer la dernière version publiée sur GitHub et redémarrer le site ?\n(1 à 3 minutes, le site peut être indisponible quelques secondes)"))return;
+  let avant=null;try{avant=(await api("/api/admin/recettes")).maj?.date||null;}catch(e){}
+  try{await api("/api/admin/maj","POST");}catch(e){alert(e.message);return;}
+  const debut=Date.now();$("#maj-site").disabled=true;
+  $("#version").textContent="⏳ Mise à jour en cours… (récupération, compilation puis redémarrage)";
+  attenteMaj=setInterval(async()=>{
+    let d=null;try{d=await api("/api/admin/recettes");}catch(e){/* le serveur redémarre */}
+    if(d&&d.maj&&d.maj.date!==avant&&!d.maj_demandee){clearInterval(attenteMaj);attenteMaj=null;$("#maj-site").disabled=false;charger();
+      alert(d.maj.resultat==="ok"?"Site mis à jour ✔\n"+d.maj.version:"La mise à jour a échoué : le site continue avec l'ancienne version.\nDétails sur le serveur : journalctl -u panki-maj");}
+    else if(Date.now()-debut>10*60e3){clearInterval(attenteMaj);attenteMaj=null;$("#maj-site").disabled=false;
+      $("#version").textContent="Pas de réponse après 10 minutes. Le service de mise à jour est-il installé ? (voir DEPLOIEMENT.md, section « Bouton de mise à jour »)";}
+  },5000);
+}
 async function majPrix(){try{const d=await api("/api/admin/prix","POST");alert(d.message);}catch(e){alert(e.message);}}
 document.getElementById("ok").addEventListener("click",sauver);
 document.getElementById("jeton").addEventListener("keydown",e=>{if(e.key==="Enter")sauver();});
 document.getElementById("maj-prix").addEventListener("click",majPrix);
+document.getElementById("maj-site").addEventListener("click",majSite);
 document.getElementById("liste").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]"); if(!b)return;
   if(b.dataset.act==="supprimer"&&!confirm("Supprimer définitivement ?"))return;

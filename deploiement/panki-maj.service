@@ -1,0 +1,10 @@
+# /etc/systemd/system/panki-maj.service
+# Lancé par panki-maj.path : récupère le code depuis GitHub, compile, redémarre.
+[Unit]
+Description=Panki Popote : mise à jour demandée depuis l'administration
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/panki-maj
+TimeoutStartSec=20min
+Nice=10

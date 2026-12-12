@@ -130,6 +130,26 @@ Pense à rapatrier de temps en temps une copie chez toi :
 sudo /opt/panki-popote/deploiement/mettre-a-jour.sh
 ```
 
+### Bouton « Mettre à jour le site » dans l'administration (facultatif)
+
+Le bouton ne fait que déposer un fichier `demande-maj` dans `/var/lib/panki-popote`. Un service système séparé
+le voit, récupère le code **depuis GitHub uniquement**, le compile (sous `panki-build`, sans droits) et redémarre.
+Le serveur Panki ne choisit ni la commande ni la provenance du code. Le script lancé par root est une **copie**
+installée dans `/usr/local/sbin` : un changement dans le dépôt ne modifie jamais ce que root exécute.
+
+Installation (une seule fois, après une première mise à jour qui a récupéré ces fichiers) :
+
+```sh
+sudo install -o root -g root -m 755 /opt/panki-popote/deploiement/panki-maj.sh /usr/local/sbin/panki-maj
+sudo cp /opt/panki-popote/deploiement/panki-maj.service /opt/panki-popote/deploiement/panki-maj.path /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now panki-maj.path
+```
+
+Journal d'une mise à jour : `journalctl -u panki-maj -n 50`.
+Si `panki-maj.sh` change un jour dans le dépôt, relancer la commande `install` ci-dessus pour l'adopter.
+Le point sensible devient le compte GitHub : activer la double authentification.
+
 ## 7. Vérifier que tout est bien fermé
 
 Depuis ton PC (remplace le domaine) :

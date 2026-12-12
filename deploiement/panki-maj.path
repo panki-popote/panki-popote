@@ -1,0 +1,11 @@
+# /etc/systemd/system/panki-maj.path
+# Surveille les demandes de mise à jour posées par la page d'administration.
+[Unit]
+Description=Panki Popote : surveille les demandes de mise à jour
+
+[Path]
+PathExists=/var/lib/panki-popote/demande-maj
+Unit=panki-maj.service
+
+[Install]
+WantedBy=multi-user.target
