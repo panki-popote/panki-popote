@@ -19,7 +19,7 @@ if journal=$(runuser -u panki-build -- bash -lc 'cd /opt/panki-popote && git pul
 else
   resultat=echec
 fi
-version=$(runuser -u panki-build -- git -C /opt/panki-popote log -1 --format='%h %s' 2>/dev/null | tr -d '"\\' | tr -cd '[:print:]' | cut -c1-120)
+version=$(runuser -u panki-build -- git -C /opt/panki-popote log -1 --format='%h %s' 2>/dev/null | tr -d '"\\' | tr -d '\000-\037')
 
 printf '{"date":"%s","resultat":"%s","version":"%s"}\n' "$debut" "$resultat" "$version" > "$ETAT.tmp"
 chown panki:panki "$ETAT.tmp"
