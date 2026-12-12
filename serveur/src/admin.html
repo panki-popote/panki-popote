@@ -24,28 +24,49 @@ details.recette summary{cursor:pointer;list-style:none}details.recette summary::
 details.recette summary::before{content:"▸ ";color:#3f7d3a}details.recette[open] summary::before{content:"▾ "}
 details.recette[open] summary{margin-bottom:8px}
 .role-mod .admin-seul{display:none!important}.jeton-neuf{font-family:monospace;font-size:1rem;background:#fff8dc;border:2px dashed #d9822b;padding:10px;border-radius:8px;word-break:break-all;user-select:all}
+#connexion.cache{display:none}#outils{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+#onglets{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 6px;position:sticky;top:0;background:#fbf6ec;padding:6px 0;z-index:5}
+#onglets button{background:#fff;color:#2b2b2b;border:1px solid #e3dfd5;border-radius:999px;padding:7px 14px;cursor:pointer;font:inherit}
+#onglets button.actif{background:#3f7d3a;color:#fff;border-color:#3f7d3a}
+.compteur:empty{display:none}.compteur{display:inline-block;min-width:1.3em;padding:0 6px;margin-left:4px;border-radius:999px;background:#d9822b;color:#fff;font-size:.78rem;font-weight:700;line-height:1.5}
+section[hidden]{display:none}
 .badge{font-size:.75rem;padding:2px 7px;border-radius:6px;background:#fff3e0;color:#d9822b}.badge.ok{background:#e7f2e4;color:#3f7d3a}
 </style></head><body>
 <h1>🧺 Panki Popote — administration</h1>
 <div class="carte">
-  <label>Jeton d'administration ou de modération</label><br>
-  <input type="password" id="jeton"> <button id="ok">OK</button>
+  <div id="connexion">
+    <label>Jeton d'administration ou de modération</label><br>
+    <input type="password" id="jeton"> <button id="ok">OK</button>
+  </div>
   <p class="aide" id="etat"></p>
   <div id="outils" hidden>
-  <p id="qui"></p>
-  <div class="admin-seul">
-  <p class="aide" id="version"></p>
-  <button id="maj-site">⬆️ Mettre à jour le site</button>
-  <button class="gris" id="maj-prix">🔄 Relancer la mise à jour des prix</button>
-  </div>
-  <button class="gris" id="deconnexion">Se déconnecter</button>
+    <span id="qui"></span>
+    <button class="gris" id="deconnexion">Se déconnecter</button>
   </div>
 </div>
-<div id="moderateurs"></div>
-<div id="messages"></div>
-<div id="stats"></div>
-<div id="ingredients-proposes"></div>
-<div id="liste"></div>
+<nav id="onglets" hidden>
+  <button data-onglet="recettes">📝 Recettes <span class="compteur" id="n-recettes"></span></button>
+  <button data-onglet="ingredients">🥕 Ingrédients <span class="compteur" id="n-ingredients"></span></button>
+  <button data-onglet="messages" class="admin-seul">💬 Messages <span class="compteur" id="n-messages"></span></button>
+  <button data-onglet="stats" class="admin-seul">📊 Fréquentation</button>
+  <button data-onglet="equipe" class="admin-seul">👥 Équipe</button>
+  <button data-onglet="site" class="admin-seul">⚙️ Site</button>
+</nav>
+<section data-section="recettes"><div id="liste"></div></section>
+<section data-section="ingredients" hidden><div id="ingredients-proposes"></div></section>
+<section data-section="messages" hidden><div id="messages"></div></section>
+<section data-section="stats" hidden><div id="stats"></div></section>
+<section data-section="equipe" hidden><div id="moderateurs"></div></section>
+<section data-section="site" hidden>
+  <div class="carte"><h2>⚙️ Site</h2>
+    <p id="version"></p>
+    <button id="maj-site">⬆️ Mettre à jour le site</button>
+    <p class="aide">Récupère la dernière version publiée sur GitHub, la compile et redémarre (1 à 3 minutes).</p>
+    <h3>Prix Open Prices</h3>
+    <p class="aide" id="prix-date"></p>
+    <button class="gris" id="maj-prix">🔄 Relancer la mise à jour des prix</button>
+  </div>
+</section>
 <script src="/data.js"></script>
 <script src="/recettes_carnet.js"></script>
 <script src="/admin.js"></script></body></html>

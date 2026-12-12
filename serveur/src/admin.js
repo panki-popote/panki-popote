@@ -13,17 +13,21 @@ async function charger(){
     document.body.classList.toggle("role-mod",role!=="admin");
     $("#qui").innerHTML=role==="admin"?"Connecté en <strong>administrateur</strong>.":`Connecté en modérateur : <strong>${esc(moi.nom)}</strong>. Tu peux vérifier, corriger, valider ou refuser les recettes et les ingrédients proposés.`;
     const d=await api("/api/admin/recettes");
-    $("#etat").textContent="Prix Open Prices mis à jour le : "+(d.prix_date||"jamais");
+    $("#etat").textContent="";
+    $("#prix-date").textContent="Dernière mise à jour des prix : "+(d.prix_date||"jamais");
     afficherVersion(d);
-    $("#outils").hidden=false;
+    $("#outils").hidden=false;$("#onglets").hidden=false;$("#connexion").classList.add("cache");
+    if(role!=="admin"&&!["recettes","ingredients"].includes(onglet))onglet="recettes";
+    montrerOnglet(onglet);
     recettesAdmin=new Map(d.recettes.map(r=>[r.id,r]));
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
+    compteur("recettes",att.length);
     $("#liste").innerHTML=`<p class="aide"><button class="gris" data-tout="1">Tout déplier</button><button class="gris" data-tout="0">Tout replier</button></p><h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
     chargerIngredients();
     if(role==="admin"){chargerStats();chargerMessages();chargerModerateurs();}
     else{$("#stats").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";}
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";$("#outils").hidden=true;}
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#moderateurs").innerHTML="";$("#outils").hidden=true;$("#onglets").hidden=true;$("#connexion").classList.remove("cache");}
 }
 // ---- statistiques anonymes (compteurs, sans IP ni cookie)
 const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
@@ -123,7 +127,7 @@ document.getElementById("liste").addEventListener("click",e=>{
 async function chargerModerateurs(){
   try{
     const d=await api("/api/admin/moderateurs");
-    $("#moderateurs").innerHTML=`<details class="carte" ${d.moderateurs.length?"":"open"}><summary><strong>👥 Modérateurs (${d.moderateurs.filter(m=>m.actif).length} actifs)</strong></summary>
+    $("#moderateurs").innerHTML=`<div class="carte"><h2>👥 Modérateurs (${d.moderateurs.filter(m=>m.actif).length} actifs)</h2>
       <p class="aide">Un modérateur se connecte ici avec son propre jeton. Il peut vérifier, corriger, valider ou refuser les recettes et les ingrédients proposés. Il ne voit ni les statistiques, ni les messages, ni la mise à jour du site, et ne peut rien supprimer.</p>
       <p><input id="nom-mod" placeholder="Prénom ou pseudo" maxlength="60" style="width:220px"> <button id="creer-mod">Créer un accès</button></p>
       <div id="jeton-neuf"></div>
@@ -131,7 +135,7 @@ async function chargerModerateurs(){
         ${m.actif?`<button class="non" data-mod="${m.id}" data-mod-act="revoquer">Révoquer</button>`:`<button class="gris" data-mod="${m.id}" data-mod-act="reactiver">Réactiver</button><button class="non" data-mod="${m.id}" data-mod-act="supprimer">Supprimer</button>`}</div>`).join("")}
       <h3>Journal</h3>
       ${d.journal.length?d.journal.map(j=>`<div class="aide">${esc(j.date)} · <strong>${esc(j.qui)}</strong> ${esc(j.action)} « ${esc(j.cible)} »</div>`).join(""):'<p class="aide">Rien pour l\'instant.</p>'}
-    </details>`;
+    </div>`;
   }catch(e){$("#moderateurs").innerHTML='<p class="aide">Modérateurs indisponibles : '+esc(e.message)+'</p>';}
 }
 document.getElementById("moderateurs").addEventListener("click",async e=>{
@@ -139,7 +143,6 @@ document.getElementById("moderateurs").addEventListener("click",async e=>{
     const nom=$("#nom-mod").value.trim();if(!nom){alert("Donne un prénom ou un pseudo.");return;}
     try{const r=await api("/api/admin/moderateurs","POST",{nom});
       await chargerModerateurs();
-      $("#moderateurs details").open=true;
       $("#jeton-neuf").innerHTML=`<p>Jeton de <strong>${esc(r.nom)}</strong>, à lui transmettre par un moyen sûr. <strong>Il ne sera plus jamais affiché</strong> : s'il est perdu, révoque l'accès et crée-en un autre.</p><div class="jeton-neuf">${esc(r.jeton)}</div><p class="aide">Il se connecte sur cette même page (/admin) avec ce jeton.</p>`;
     }catch(err){alert(err.message);}
     return;
@@ -156,6 +159,7 @@ const GENRES={idee:"💡 Idée",avis:"⭐ Avis",probleme:"🐞 Problème",autre:
 async function chargerMessages(){
   try{
     const d=await api("/api/admin/messages"),nonlus=d.messages.filter(m=>!m.lu).length;
+    compteur("messages",nonlus);
     $("#messages").innerHTML=`<h2>💬 Messages ${nonlus?`<span class="badge">${nonlus} nouveau${nonlus>1?"x":""}</span>`:""}</h2>`+
       (d.messages.map(m=>`<div class="carte msg ${m.lu?"lu":""}"><strong>${GENRES[m.genre]||esc(m.genre)}</strong> <span class="aide">· ${esc(m.date)}${m.contact?` · contact : <a href="mailto:${esc(m.contact)}">${esc(m.contact)}</a>`:" · anonyme"}</span>
         <pre>${esc(m.texte)}</pre>
@@ -195,6 +199,7 @@ async function chargerIngredients(){
   try{
     const d=await api("/api/admin/ingredients");
     refsServeur=d.references||[];
+    compteur("ingredients",d.attente.length);
     $("#ingredients-proposes").innerHTML=`<h2>Ingrédients proposés (${d.attente.length})</h2>`
       +(d.attente.map(ficheProposee).join("")||'<p class="aide">Aucune proposition en attente.</p>')
       +`<details class="carte"><summary><strong>Références de la communauté (${d.references.length})</strong></summary>
@@ -250,7 +255,19 @@ document.getElementById("ok").addEventListener("click",sauver);
 document.getElementById("jeton").addEventListener("keydown",e=>{if(e.key==="Enter")sauver();});
 document.getElementById("maj-prix").addEventListener("click",majPrix);
 document.getElementById("maj-site").addEventListener("click",majSite);
-document.getElementById("deconnexion").addEventListener("click",()=>{sessionStorage.removeItem("panki.admin");jeton="";$("#jeton").value="";$("#outils").hidden=true;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#etat").textContent="Déconnecté.";});
+document.getElementById("deconnexion").addEventListener("click",()=>{sessionStorage.removeItem("panki.admin");jeton="";$("#jeton").value="";
+  $("#outils").hidden=true;$("#onglets").hidden=true;$("#connexion").classList.remove("cache");
+  for(const id of ["liste","stats","messages","moderateurs","ingredients-proposes"])$("#"+id).innerHTML="";
+  $("#etat").textContent="Déconnecté.";});
+// ---- onglets (le dernier ouvert est retenu pour l'onglet du navigateur)
+let onglet=sessionStorage.getItem("panki.admin.onglet")||"recettes";
+function montrerOnglet(o){
+  onglet=o;sessionStorage.setItem("panki.admin.onglet",o);
+  document.querySelectorAll("#onglets button").forEach(b=>b.classList.toggle("actif",b.dataset.onglet===o));
+  document.querySelectorAll("section[data-section]").forEach(s=>s.hidden=s.dataset.section!==o);
+}
+function compteur(o,n){const c=document.getElementById("n-"+o);if(c)c.textContent=n>0?n:"";}
+document.getElementById("onglets").addEventListener("click",e=>{const b=e.target.closest("[data-onglet]");if(b)montrerOnglet(b.dataset.onglet);});
 document.getElementById("liste").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]"); if(!b)return;
   if(b.dataset.act==="supprimer"&&!confirm("Supprimer définitivement ?"))return;
