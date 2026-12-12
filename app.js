@@ -1364,7 +1364,8 @@ async function envoyerMessage() {
 
 function rendreTout() { rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }
 rendreTout();
-{ const l = $("#logo-entete"); if (l) l.innerHTML = dessin("duo"); }
+// le duo recadré au plus près des personnages, pour qu'ils remplissent le petit cadre
+{ const l = $("#logo-entete"); if (l) l.innerHTML = dessin("duo").replace('viewBox="0 0 200 200"', 'viewBox="8 38 178 178"'); }
 afficherMascotte("semaine");
 synchroniser();
 if (!state.reglages.accueilFait) { state.accueilOuvert = true; rendreAccueil(); }

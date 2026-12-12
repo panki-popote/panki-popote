@@ -181,8 +181,11 @@ footer#credits.cache { display: none; }
 .fermer-banniere { z-index: 2; }
 
 /* Mascottes */
-header h1 { display: flex; align-items: center; gap: 8px; }
-#logo-entete svg { width: 40px; height: 40px; background: #fbf6ec; border-radius: 12px; padding: 2px; }
+/* Logo à gauche, de la hauteur des deux lignes (titre et sous-titre) */
+header { display: flex; align-items: center; gap: 12px; }
+#logo-entete { flex: 0 0 auto; display: flex; }
+#logo-entete svg { width: 56px; height: 56px; background: #fbf6ec; border-radius: 14px; padding: 2px; box-sizing: border-box; }
+header .titres { min-width: 0; }
 .mascotte { max-width: 820px; margin: 12px auto 0; padding: 0 14px; display: flex; align-items: center; gap: 12px; }
 .mascotte-dessin { flex: 0 0 76px; height: 76px; border-radius: 50%; background: #fff; border: 3px solid #e9e1cf; display: flex; align-items: center; justify-content: center; }
 .mascotte-dessin svg { width: 64px; height: 64px; }
@@ -365,3 +368,4 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .anime .re-rouage2 { animation: re-r2 3.8s ease-in-out both; }
 .anime .re-broco { animation: re-b 3.8s ease-in-out both; }
 @media (prefers-reduced-motion: reduce) { .anime .re-rouage1, .anime .re-rouage2, .anime .re-broco { animation: none; } }
+@media (max-width: 420px) { header .sous-titre { font-size: .8rem; } header h1 { font-size: 1.35rem; } #logo-entete svg { width: 50px; height: 50px; } }
