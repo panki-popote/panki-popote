@@ -493,8 +493,8 @@ const dureeTexte = m => m >= 120 ? `${Math.floor(m / 60)} h${m % 60 ? " " + (m %
 // ---------- Formulaire recette (ajout / modification) ----------
 function formulaireRecette(id) {
   const r = id ? state.mesRecettes.find(x => x.id === id) : null;
-  const ing = [...ingredients().values()].sort((a, b) => a.nom.localeCompare(b.nom));
-  const options = sel => `<option value="">— choisir —</option>` + ing.map(i => `<option value="${esc(i.id)}" ${i.id === sel ? "selected" : ""}>${esc(i.nom)} (${i.unite})</option>`).join("") + `<option value="__nouveau">➕ Nouvel ingrédient…</option>`;
+  // la liste est relue à chaque appel : un ingrédient créé pendant la saisie y apparaît aussitôt
+  const options = sel => `<option value="">— choisir —</option>` + [...ingredients().values()].sort((a, b) => a.nom.localeCompare(b.nom)).map(i => `<option value="${esc(i.id)}" ${i.id === sel ? "selected" : ""}>${esc(i.nom)} (${i.unite})</option>`).join("") + `<option value="__nouveau">➕ Nouvel ingrédient…</option>`;
   const lignes = (r ? r.ingr : [["", ""], ["", ""], ["", ""]]).map(([iid, q]) => ligneIngr(options(iid), q)).join("");
   const moisSel = r ? r.mois : TOUTE_ANNEE;
   ouvrirModale(`<h2>${r ? "Modifier" : "Ajouter"} une recette</h2>
@@ -533,26 +533,139 @@ function enregistrerRecette(ancienId) {
   sauver(); fermerModale(); rendreTout(); toast("Recette enregistrée ✔");
 }
 
+// ---------- Création d'ingrédients (formulaire, plus de fenêtres en cascade) ----------
+const TYPES_ING = [["vegetal", "Végétal"], ["oeuf", "Œuf"], ["laitier", "Laitier (lait, fromage…)"], ["poisson", "Poisson, fruits de mer"], ["viande", "Viande (hors porc)"], ["porc", "Porc"]];
+const cleNom = s => slug(s).replace(/_/g, "");
+
+// Champs d'un ingrédient (une « fiche »), réutilisés dans la recette et dans l'ajout groupé
+function ficheIngredient(v = {}) {
+  return `<div class="fiche-ing">
+    <input type="text" class="fi-nom" placeholder="Nom (ex. Patate douce)" value="${esc(v.nom || "")}">
+    <div class="fiche-grille">
+      <label>Unité<select class="fi-unite">${["kg", "L", "pièce"].map(u => `<option ${u === (v.unite || "kg") ? "selected" : ""}>${u}</option>`).join("")}</select></label>
+      <label>Prix conv. (€)<input type="text" class="fi-conv" inputmode="decimal" placeholder="ex. 2,50"></label>
+      <label>Prix bio (€)<input type="text" class="fi-bio" inputmode="decimal" placeholder="auto : × 1,5"></label>
+      <label>Type<select class="fi-type">${TYPES_ING.map(([k, n]) => `<option value="${k}">${n}</option>`).join("")}</select></label>
+      <label>Rayon<select class="fi-rayon">${RAYONS.map(r => `<option ${r === "Fruits et légumes" ? "selected" : ""}>${r}</option>`).join("")}</select></label>
+    </div></div>`;
+}
+// Devine le type et le rayon d'après le nom (l'utilisateur peut toujours corriger)
+const DEVINE = [
+  [/porc|jambon|lard|saucisse|chorizo|bacon|rillette|saucisson/, "porc", "Boucherie"],
+  [/poulet|boeuf|bœuf|veau|agneau|dinde|canard|lapin|steak|viande|merguez|escalope/, "viande", "Boucherie"],
+  [/saumon|thon|cabillaud|colin|merlu|sardine|maquereau|crevette|moule|calamar|encornet|poisson|truite|lieu|anchois/, "poisson", "Poissonnerie"],
+  [/oeuf|œuf/, "oeuf", "Frais"],
+  [/fromage|\blait\b|yaourt|yogourt|creme|crème|beurre|mozzarella|chevre|chèvre|emmental|comte|comté|parmesan|ricotta|feta|skyr/, "laitier", "Frais"],
+  [/\bp[aâ]tes?\b|\briz\b|nouille|farine|semoule|huile|sauce|vinaigre|epice|épice|sucre|\bsel\b|conserve|\bsecs?\b|lentille|pois chiche|haricot sec|quinoa|boulgour|biscuit|chocolat|miel|confiture|cafe|café|the |thé/, "vegetal", "Épicerie"],
+  [/pain|baguette|brioche/, "vegetal", "Boulangerie"],
+  [/surgel/, "vegetal", "Surgelés"],
+];
+function devinerFiche(champ) {
+  const f = champ.closest(".fiche-ing"), nom = champ.value.toLowerCase();
+  const r = DEVINE.find(([re]) => re.test(nom));
+  if (!r) return;
+  const ty = f.querySelector(".fi-type"), ra = f.querySelector(".fi-rayon");
+  if (!ty.dataset.touche) ty.value = r[1];
+  if (!ra.dataset.touche) ra.value = r[2];
+}
+const nombreFr = x => parseFloat(String(x || "").replace(",", "."));
+
+// Lit une fiche ; renvoie null si vide, une erreur (texte) si incomplète
+function lireFiche(f) {
+  const nom = f.querySelector(".fi-nom").value.trim();
+  const conv = nombreFr(f.querySelector(".fi-conv").value);
+  if (!nom && isNaN(conv)) return null;
+  if (!nom) return "Il manque le nom d'un ingrédient.";
+  if (!(conv >= 0)) return `Indique le prix conventionnel de « ${nom} ».`;
+  let bio = nombreFr(f.querySelector(".fi-bio").value);
+  if (!(bio >= 0)) bio = Math.round(conv * 150) / 100;
+  return { nom, unite: f.querySelector(".fi-unite").value, conv, bio, type: f.querySelector(".fi-type").value, rayon: f.querySelector(".fi-rayon").value };
+}
+
+// Ajoute l'ingrédient (ou retrouve celui qui porte déjà ce nom). Renvoie { id, existait }
+function creerIngredient(v) {
+  const deja = [...ingredients().values()].find(i => cleNom(i.nom) === cleNom(v.nom));
+  if (deja) return { id: deja.id, nom: deja.nom, existait: true };
+  let id = slug(v.nom) || "ingredient"; let n = 2; while (ingredients().has(id)) id = slug(v.nom) + "_" + n++;
+  state.mesIngredients.push({ id, nom: v.nom.charAt(0).toUpperCase() + v.nom.slice(1), unite: v.unite, conv: v.conv, bio: v.bio, rayon: v.rayon, prio: 2, type: v.type });
+  return { id, nom: v.nom, existait: false };
+}
+
+// Dans le formulaire de recette : petite fiche qui s'ouvre sous la ligne
 function nouvelIngredient(selectCible) {
-  const nom = prompt("Nom du nouvel ingrédient ?");
-  if (!nom) { selectCible.value = ""; return; }
-  const unite = (prompt("Unité : kg, L ou pièce ?", "kg") || "kg").trim();
-  const conv = parseFloat(String(prompt(`Prix conventionnel par ${unite} (€) ?`, "3") || "0").replace(",", ".")) || 0;
-  const bio = parseFloat(String(prompt(`Prix bio par ${unite} (€) ?`, (conv * 1.6).toFixed(2)) || "0").replace(",", ".")) || conv;
-  const choixType = (prompt("C'est quel type de produit ?\n1 = végétal\n2 = œuf\n3 = laitier (lait, fromage…)\n4 = poisson\n5 = viande (hors porc)\n6 = porc", "1") || "1").trim();
-  const type = ["vegetal", "oeuf", "laitier", "poisson", "viande", "porc"][(parseInt(choixType) || 1) - 1] || "vegetal";
-  let id = slug(nom); let n = 2; while (ingredients().has(id)) id = slug(nom) + "_" + n++;
-  state.mesIngredients.push({ id, nom: nom.trim(), unite: ["kg", "L", "pièce"].includes(unite) ? unite : "kg", conv, bio, rayon: "Autre", prio: 2, type });
+  const ligne = selectCible.closest(".f-ligne");
+  if (ligne.nextElementSibling && ligne.nextElementSibling.classList.contains("f-nouvel")) return;
+  ligne.insertAdjacentHTML("afterend", `<div class="f-nouvel carte-interne"><strong>Nouvel ingrédient</strong>${ficheIngredient()}
+    <div class="btns"><button class="btn petit" data-action="creer-ing-recette">Créer l'ingrédient</button>
+    <button class="btn secondaire petit" data-action="annuler-ing-recette">Annuler</button></div></div>`);
+  ligne.nextElementSibling.querySelector(".fi-nom").focus();
+}
+function validerIngRecette(bouton) {
+  const panneau = bouton.closest(".f-nouvel"), ligne = panneau.previousElementSibling;
+  const v = lireFiche(panneau);
+  if (!v || typeof v === "string") { toast(v || "Donne au moins un nom et un prix."); return; }
+  const r = creerIngredient(v);
   sauver();
-  // rafraîchir toutes les listes déroulantes du formulaire
-  document.querySelectorAll(".f-ing").forEach(s => { const v = s === selectCible ? id : s.value; s.innerHTML = formulaireRecette.options(v); });
+  document.querySelectorAll(".f-ing").forEach(s => { const val = s === ligne.querySelector(".f-ing") ? r.id : (s.value === "__nouveau" ? "" : s.value); s.innerHTML = formulaireRecette.options(val); });
+  panneau.remove();
+  ligne.querySelector(".f-qte").focus();
+  rendreIngredients();
+  toast(r.existait ? `« ${r.nom} » existait déjà : il est sélectionné.` : `« ${r.nom} » ajouté à tes ingrédients ✔`);
+}
+function annulerIngRecette(bouton) {
+  const panneau = bouton.closest(".f-nouvel"), sel = panneau.previousElementSibling.querySelector(".f-ing");
+  if (sel.value === "__nouveau") sel.value = "";
+  panneau.remove();
+}
+
+// Ajout groupé depuis l'onglet Ingrédients
+function formulaireIngredients() {
+  ouvrirModale(`<h2>Ajouter des ingrédients</h2>
+    <p class="aide">Remplis autant de fiches que tu veux. Le prix bio est facultatif (sinon : prix conventionnel × 1,5). Les fiches vides sont ignorées.</p>
+    <div id="fiches">${ficheIngredient()}${ficheIngredient()}${ficheIngredient()}</div>
+    <div class="btns"><button class="btn secondaire petit" data-action="fiche-plus">+ une fiche</button></div>
+    <div class="btns"><button class="btn" data-action="enregistrer-ingredients">Enregistrer</button></div>`);
+  $("#fiches .fi-nom").focus();
+}
+function enregistrerIngredients() {
+  const lus = [...document.querySelectorAll("#fiches .fiche-ing")].map(lireFiche).filter(x => x !== null);
+  const err = lus.find(x => typeof x === "string");
+  if (err) { toast(err); return; }
+  if (!lus.length) { toast("Remplis au moins une fiche."); return; }
+  const res = lus.map(creerIngredient);
+  sauver(); fermerModale();
+  const neufs = res.filter(r => !r.existait), deja = res.filter(r => r.existait);
+  state.ingSurligne = new Set(res.map(r => r.id));
+  state.rechercheIng = "";
+  rendreIngredients(); rendreSemaine(); rendreCourses();
+  const premier = document.querySelector("tr.surligne");
+  if (premier) premier.scrollIntoView({ behavior: "smooth", block: "center" });
+  toast((neufs.length ? `${neufs.length} ingrédient${neufs.length > 1 ? "s" : ""} ajouté${neufs.length > 1 ? "s" : ""} ✔` : "") +
+    (deja.length ? `${neufs.length ? " · " : ""}déjà présent${deja.length > 1 ? "s" : ""} : ${deja.map(r => r.nom).join(", ")}` : ""));
+  setTimeout(() => { state.ingSurligne = null; document.querySelectorAll("tr.surligne").forEach(tr => tr.classList.remove("surligne")); }, 6000);
+}
+function supprimerIngredient(id) {
+  const utilise = state.mesRecettes.filter(r => (r.ingr || []).some(([i]) => i === id));
+  if (utilise.length) { toast(`Utilisé dans : ${utilise.map(r => r.nom).join(", ")}. Retire-le d'abord de ces recettes.`); return; }
+  const i = state.mesIngredients.find(x => x.id === id); if (!i) return;
+  if (!confirm(`Supprimer « ${i.nom} » ?`)) return;
+  state.mesIngredients = state.mesIngredients.filter(x => x.id !== id);
+  delete state.prix[id];
+  sauver(); rendreIngredients(); toast(`« ${i.nom} » supprimé`);
 }
 
 // ---------- Rendu : Ingrédients ----------
 function rendreIngredients() {
   const el = $("#ingredients");
-  const liste = [...ingredients().values()].sort((a, b) => a.rayon.localeCompare(b.rayon) || a.nom.localeCompare(b.nom));
-  let html = `<div class="carte"><h2>Ingrédients et prix</h2>
+  const tous = [...ingredients().values()];
+  const q = cleNom(state.rechercheIng || "");
+  const liste = tous.filter(i => !q || cleNom(i.nom).includes(q))
+    .sort((a, b) => (RAYONS.indexOf(a.rayon) + 99) % 99 - (RAYONS.indexOf(b.rayon) + 99) % 99 || a.nom.localeCompare(b.nom));
+  const nbMaison = state.mesIngredients.length;
+  let html = `<div class="carte"><h2>Ingrédients et prix (${tous.length})</h2>
+    <div class="rangee"><input type="text" id="recherche-ing" placeholder="Rechercher un ingrédient…" value="${esc(state.rechercheIng || "")}">
+      <button class="btn" data-action="ajouter-ingredients" style="flex:0 0 auto">➕ Ajouter</button></div>
+    ${nbMaison ? `<p class="aide">Dont ${nbMaison} ajouté${nbMaison > 1 ? "s" : ""} par toi (badge « maison »).</p>` : ""}
     <p class="aide">Prix au kg, au litre ou à la pièce. Tu peux les corriger à la main.</p>
     <p class="aide">Les fruits et légumes peuvent être mis à jour avec <strong>${LIEN_OP}</strong> : des prix relevés en magasin par des particuliers (base libre d'${LIEN_OFF}, sans lien avec les enseignes).</p>
     ${state.prixServeur ? `<p class="aide">Prix reçus du serveur Panki Popote le ${esc(state.prixServeur.date || "?")} · zone : ${esc(descriptionZone())}. Clique sur « Open Prices » pour voir les relevés magasin par magasin.</p>`
@@ -560,13 +673,19 @@ function rendreIngredients() {
     <p class="aide" id="op-etat"></p>
     ${blocTicket()}
     <table><tr><th>Ingrédient</th><th>Conv.</th><th>Bio</th><th>Source</th></tr>`;
+  let rayon = null;
   for (const i of liste) {
-    html += `<tr><td>${esc(i.nom)} <small class="aide">/${i.unite}</small>${i.perso ? '<span class="badge perso">maison</span>' : ""}</td>
+    if (i.rayon !== rayon) { rayon = i.rayon; html += `<tr class="rayon"><th colspan="4">${esc(rayon)}</th></tr>`; }
+    const surl = state.ingSurligne && state.ingSurligne.has(i.id);
+    html += `<tr${surl ? ' class="surligne"' : ""}><td>${esc(i.nom)} <small class="aide">/${i.unite}</small>${i.perso ? `<span class="badge perso">maison</span> <button class="icone" title="Supprimer" data-supprimer-ing="${esc(i.id)}">🗑️</button>` : ""}</td>
       <td><input type="number" step="0.01" min="0" data-prix="${esc(i.id)}" data-type="conv" value="${i.conv}"></td>
       <td><input type="number" step="0.01" min="0" data-prix="${esc(i.id)}" data-type="bio" value="${i.bio}"></td>
-      <td><small class="aide">${i.source === "openprices" ? `<a href="#" data-releves="${esc(i.id)}">Open Prices${libelleEchelle(i.echelle)}</a>${i.releves ? ` · ${i.releves.conv}+${i.releves.bio} relevés` : ""}` : i.source === "toi" ? "toi" : "estimation"}</small></td></tr>`;
+      <td><small class="aide">${i.perso && i.source !== "openprices" && i.source !== "toi" ? "toi" : i.source === "openprices" ? `<a href="#" data-releves="${esc(i.id)}">Open Prices${libelleEchelle(i.echelle)}</a>${i.releves ? ` · ${i.releves.conv}+${i.releves.bio} relevés` : ""}` : i.source === "toi" ? "toi" : "estimation"}</small></td></tr>`;
   }
+  if (!liste.length) html += `<tr><td colspan="4" class="aide">Aucun ingrédient ne correspond. <button class="lien" data-action="ajouter-ingredients">L'ajouter ?</button></td></tr>`;
   el.innerHTML = html + `</table></div>`;
+  const champ = $("#recherche-ing");
+  champ.oninput = () => { state.rechercheIng = champ.value; rendreIngredients(); const c = $("#recherche-ing"); c.focus(); c.setSelectionRange(c.value.length, c.value.length); };
 }
 
 // ---------- Rendu : Réglages ----------
@@ -894,6 +1013,12 @@ document.addEventListener("click", e => {
   else if (t.classList.contains("fermer")) { if (state.accueilOuvert) { state.reglages.accueilFait = true; state.accueilOuvert = false; $(".modale-boite").classList.remove("accueil"); sauver(); rendreTout(); } fermerModale(); }
   else if (d.action === "generer") generer();
   else if (d.action === "ajouter-recette") formulaireRecette(null);
+  else if (d.action === "creer-ing-recette") validerIngRecette(t);
+  else if (d.action === "annuler-ing-recette") annulerIngRecette(t);
+  else if (d.action === "ajouter-ingredients") { e.preventDefault(); formulaireIngredients(); }
+  else if (d.action === "fiche-plus") { $("#fiches").insertAdjacentHTML("beforeend", ficheIngredient()); $("#fiches .fiche-ing:last-child .fi-nom").focus(); }
+  else if (d.action === "enregistrer-ingredients") enregistrerIngredients();
+  else if (d.supprimerIng) supprimerIngredient(d.supprimerIng);
   else if (d.action === "ligne-ingr") $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr(formulaireRecette.options("")));
   else if (d.action === "copier") { navigator.clipboard.writeText(texteListe()).then(() => toast("Liste copiée ✔"), () => toast("Copie impossible")); }
   else if (d.action === "exporter") exporter();
@@ -912,6 +1037,7 @@ document.addEventListener("click", e => {
 });
 
 document.addEventListener("input", e => {
+  if (e.target.classList.contains("fi-nom")) { devinerFiche(e.target); return; }
   const t = e.target, k = t.dataset.curseur;
   if (!k) return;
   const v = +t.value;
@@ -931,6 +1057,7 @@ document.addEventListener("change", e => {
   }
 
   const t = e.target, d = t.dataset;
+  if (t.classList.contains("fi-type") || t.classList.contains("fi-rayon")) { t.dataset.touche = "1"; return; }
   if (t.classList.contains("f-ing") && t.value === "__nouveau") nouvelIngredient(t);
   else if (d.achete) { t.checked ? state.achetes.add(d.achete) : state.achetes.delete(d.achete); sauver(); rendreCourses(); }
   else if (d.prix) {

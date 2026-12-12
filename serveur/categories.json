@@ -110,5 +110,101 @@
   "tags": [
    "en:apples"
   ]
+ },
+ "concombre": {
+  "unite": "kg",
+  "tags": [
+   "en:cucumbers"
+  ]
+ },
+ "chou_fleur": {
+  "unite": "pièce",
+  "tags": [
+   "en:cauliflowers"
+  ]
+ },
+ "patate_douce": {
+  "unite": "kg",
+  "tags": [
+   "en:sweet-potatoes"
+  ]
+ },
+ "echalotes": {
+  "unite": "kg",
+  "tags": [
+   "en:shallots"
+  ]
+ },
+ "betterave": {
+  "unite": "kg",
+  "tags": [
+   "en:beetroots"
+  ]
+ },
+ "navets": {
+  "unite": "kg",
+  "tags": [
+   "en:turnips"
+  ]
+ },
+ "celeri_rave": {
+  "unite": "kg",
+  "tags": [
+   "en:celeriacs"
+  ]
+ },
+ "panais": {
+  "unite": "kg",
+  "tags": [
+   "en:parsnips"
+  ]
+ },
+ "endives": {
+  "unite": "kg",
+  "tags": [
+   "en:endives"
+  ]
+ },
+ "avocat": {
+  "unite": "pièce",
+  "tags": [
+   "en:avocados"
+  ]
+ },
+ "bananes": {
+  "unite": "kg",
+  "tags": [
+   "en:bananas"
+  ]
+ },
+ "oranges": {
+  "unite": "kg",
+  "tags": [
+   "en:oranges"
+  ]
+ },
+ "clementines": {
+  "unite": "kg",
+  "tags": [
+   "en:clementines"
+  ]
+ },
+ "poires": {
+  "unite": "kg",
+  "tags": [
+   "en:pears"
+  ]
+ },
+ "kiwis": {
+  "unite": "kg",
+  "tags": [
+   "en:kiwis"
+  ]
+ },
+ "fraises": {
+  "unite": "kg",
+  "tags": [
+   "en:strawberries"
+  ]
  }
 }
