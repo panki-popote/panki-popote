@@ -10,11 +10,12 @@ async function charger(){
     const d=await api("/api/admin/recettes");
     $("#etat").textContent="Prix Open Prices mis à jour le : "+(d.prix_date||"jamais");
     afficherVersion(d);
+    $("#outils").hidden=false;
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
     $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
     chargerStats();
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";}
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#outils").hidden=true;}
 }
 // ---- statistiques anonymes (compteurs, sans IP ni cookie)
 const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
@@ -75,6 +76,7 @@ document.getElementById("ok").addEventListener("click",sauver);
 document.getElementById("jeton").addEventListener("keydown",e=>{if(e.key==="Enter")sauver();});
 document.getElementById("maj-prix").addEventListener("click",majPrix);
 document.getElementById("maj-site").addEventListener("click",majSite);
+document.getElementById("deconnexion").addEventListener("click",()=>{sessionStorage.removeItem("panki.admin");jeton="";$("#jeton").value="";$("#outils").hidden=true;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#etat").textContent="Déconnecté.";});
 document.getElementById("liste").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]"); if(!b)return;
   if(b.dataset.act==="supprimer"&&!confirm("Supprimer définitivement ?"))return;
