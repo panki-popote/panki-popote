@@ -59,7 +59,10 @@ def trex(x=0,y=0,s=1.0, toque=False, cuillere=False, tient_brocoli=False):
     return g+'</g>'
 
 def cocotte_brocoli():
-    g=brocoli(10,-30,0.9)
+    # le brocoli est dans son propre groupe : l'appli le fait sauter hors de la cocotte (animation CSS)
+    # coupé au fond de la cocotte : quand il est caché dedans, sa tige ne dépasse pas dessous
+    g='<defs><clipPath id="clip-cocotte"><rect x="0" y="-60" width="200" height="232"/></clipPath></defs>'
+    g+='<g clip-path="url(#clip-cocotte)"><g class="m-saute">'+brocoli(10,-30,0.9)+'</g></g>'
     g+=f'<path d="M36 120 H164 V158 Q164 186 136 186 H64 Q36 186 36 158 Z" fill="{TOMATE}"/>'
     g+=f'<rect x="18" y="128" width="22" height="14" rx="7" fill="#c2421f"/><rect x="160" y="128" width="22" height="14" rx="7" fill="#c2421f"/>'
     g+=f'<rect x="30" y="114" width="140" height="12" rx="6" fill="#c2421f"/>'

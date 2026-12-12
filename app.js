@@ -1128,8 +1128,13 @@ const dessin = cle => (typeof MASCOTTES !== "undefined" && MASCOTTES[cle]) || ""
 function afficherMascotte(onglet) {
   const [cle, phrase] = MASCOTTE_ONGLET[onglet] || MASCOTTE_ONGLET.semaine;
   const el = $("#mascotte"); if (!el) return;
-  el.innerHTML = `<div class="mascotte-dessin">${dessin(cle)}</div><p>${esc(phrase)}</p>`;
+  el.innerHTML = `<div class="mascotte-dessin anime" title="Coucou !">${dessin(cle)}</div><p>${esc(phrase)}</p>`;
 }
+// Toucher la mascotte rejoue son animation
+document.addEventListener("click", e => {
+  const m = e.target.closest(".mascotte-dessin"); if (!m) return;
+  m.classList.remove("anime"); void m.offsetWidth; m.classList.add("anime");
+});
 
 function changerOnglet(nom) {
   document.querySelectorAll("#onglets button").forEach(b => b.classList.toggle("actif", b.dataset.onglet === nom));

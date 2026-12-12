@@ -237,3 +237,27 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .ing-ligne.surligne { background: #fff4cc; transition: background 1s; }
 .infos-prix summary { cursor: pointer; color: var(--vert); font-size: .9rem; margin-top: 6px; }
 .lien.proposer { display: block; color: var(--vert); font-size: .8rem; padding: 2px 0 0; }
+
+/* Le brocoli qui saute hors de la cocotte : courbe reprise de l'animation de Guillaume (1 s, 24 images) */
+@keyframes saut-brocoli {
+  0.0% { transform: translateY(62px); }
+  4.17% { transform: translateY(55.8px); }
+  8.33% { transform: translateY(47.7px); }
+  12.5% { transform: translateY(37.8px); }
+  16.67% { transform: translateY(22.9px); }
+  20.83% { transform: translateY(-16.7px); }
+  25.0% { transform: translateY(5.6px); }
+  29.17% { transform: translateY(-11.8px); }
+  33.33% { transform: translateY(-3.1px); }
+  37.5% { transform: translateY(0px); }
+  41.67% { transform: translateY(-5.6px); }
+  45.83% { transform: translateY(-8.1px); }
+  50.0% { transform: translateY(-3.1px); }
+  54.17% { transform: translateY(0px); }
+  58.33% { transform: translateY(0px); }
+  100% { transform: translateY(0); }
+}
+.mascotte-dessin .m-saute { transform-box: view-box; }
+.mascotte-dessin.anime .m-saute { animation: saut-brocoli 1s linear both; }
+.mascotte-dessin { cursor: pointer; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .mascotte-dessin.anime .m-saute { animation: none; } }
