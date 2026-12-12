@@ -307,3 +307,23 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .anime .ch-cuillere { animation: chef-cuillere 2.4s ease-in-out both; }
 .anime .ch-toque { animation: chef-toque 2.4s cubic-bezier(.5, 0, .7, 1) both; }
 @media (prefers-reduced-motion: reduce) { .anime .ch-cuillere, .anime .ch-toque { animation: none; } }
+
+/* Les courses : il baisse son panier puis le brandit deux fois, « je l'ai, je l'ai ! » */
+@keyframes courses-panier {
+  0% { transform: translateY(0) rotate(0); }
+  12% { transform: translateY(7px) rotate(3deg); }
+  26% { transform: translateY(-30px) rotate(-10deg); }
+  38% { transform: translateY(2px) rotate(0); }
+  50% { transform: translateY(-30px) rotate(8deg); }
+  62% { transform: translateY(2px) rotate(0); }
+  70% { transform: translateY(-5px) rotate(0); }
+  78%, 100% { transform: translateY(0) rotate(0); }
+}
+@keyframes courses-dino {
+  0%, 14% { transform: translateY(0); } 26% { transform: translateY(-6px); } 38% { transform: translateY(0); }
+  50% { transform: translateY(-6px); } 62%, 100% { transform: translateY(0); }
+}
+.co-panier { transform-box: fill-box; transform-origin: 30% 100%; }
+.anime .co-panier { animation: courses-panier 2.2s ease-in-out both; }
+.anime .co-dino { animation: courses-dino 2.2s ease-in-out both; }
+@media (prefers-reduced-motion: reduce) { .anime .co-panier, .anime .co-dino { animation: none; } }

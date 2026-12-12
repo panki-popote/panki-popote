@@ -93,10 +93,11 @@ def panier(x,y,s=1.0):
     return g+'</g>'
 
 def courses():
-    g=trex(-10,8,0.95)
-    g+=panier(120,136,0.85)
+    # groupes nommés : l'appli fait lever le panier bien haut, « je l'ai ! » (animation CSS)
+    g='<g class="co-dino">'+trex(-10,8,0.95)+'</g>'
+    g+='<g class="co-panier">'+panier(120,136,0.85)
     # petits bras qui tiennent l'anse
-    g+=f'<path d="M108 132 q10 -2 16 -6" stroke="{VERT}" stroke-width="7" fill="none" stroke-linecap="round"/>'
+    g+=f'<path d="M108 132 q10 -2 16 -6" stroke="{VERT}" stroke-width="7" fill="none" stroke-linecap="round"/></g>'
     return g
 
 
