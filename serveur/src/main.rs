@@ -686,8 +686,9 @@ async fn fichier_app(State(app): State<S>, uri: Uri) -> Response {
     };
     match tokio::fs::read(app.dossier_app.join(nom)).await {
         Ok(contenu) => {
-            // pas de cache pour la page et le service worker (pour recevoir les mises à jour)
-            let cache = if nom.ends_with(".html") || *nom == "sw.js" { "no-cache" } else { "public, max-age=3600" };
+            // page, scripts et styles : le navigateur revérifie à chaque fois (sinon une mise à jour peut mettre
+            // jusqu'à une heure à apparaître) ; seules les images restent en cache une heure
+            let cache = if type_mime.starts_with("image/") { "public, max-age=3600" } else { "no-cache" };
             ([(header::CONTENT_TYPE, *type_mime), (header::CACHE_CONTROL, cache)], contenu).into_response()
         }
         Err(_) => (StatusCode::NOT_FOUND, "introuvable").into_response(),

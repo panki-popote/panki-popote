@@ -714,11 +714,13 @@ function enregistrerIngredients() {
   state.ingSurligne = new Set(res.map(r => r.id));
   state.rechercheIng = "";
   rendreIngredients(); rendreSemaine(); rendreCourses();
-  const premier = document.querySelector("tr.surligne");
+  state.filtreThemeIng = "tout";
+  rendreIngredients();
+  const premier = document.querySelector(".ing-ligne.surligne");
   if (premier) premier.scrollIntoView({ behavior: "smooth", block: "center" });
   toast((neufs.length ? `${neufs.length} ingrédient${neufs.length > 1 ? "s" : ""} ajouté${neufs.length > 1 ? "s" : ""} ✔` : "") +
     (deja.length ? `${neufs.length ? " · " : ""}déjà présent${deja.length > 1 ? "s" : ""} : ${deja.map(r => r.nom).join(", ")}` : ""));
-  setTimeout(() => { state.ingSurligne = null; document.querySelectorAll("tr.surligne").forEach(tr => tr.classList.remove("surligne")); }, 6000);
+  setTimeout(() => { state.ingSurligne = null; document.querySelectorAll(".surligne").forEach(x => x.classList.remove("surligne")); }, 6000);
 }
 function supprimerIngredient(id) {
   const utilise = state.mesRecettes.filter(r => (r.ingr || []).some(([i]) => i === id));
@@ -735,33 +737,71 @@ function rendreIngredients() {
   const el = $("#ingredients");
   const tous = [...ingredients().values()];
   const q = cleNom(state.rechercheIng || "");
-  const liste = tous.filter(i => !q || cleNom(i.nom).includes(q))
-    .sort((a, b) => (RAYONS.indexOf(a.rayon) + 99) % 99 - (RAYONS.indexOf(b.rayon) + 99) % 99 || a.nom.localeCompare(b.nom));
-  const nbMaison = state.mesIngredients.length;
+  const filtre = q ? "tout" : (state.filtreThemeIng || "tout");
+  const dansFiltre = i => filtre === "tout" || (filtre === "__mes" ? i.perso : classementDe(i)[0] === filtre);
+  const liste = tous.filter(i => (!q || cleNom(i.nom).includes(q)) && dansFiltre(i));
+  const mes = tous.filter(i => i.perso).length;
+  const puces = [["tout", "Tous", "", tous.length], ...(mes ? [["__mes", "Mes ingrédients", "⭐", mes]] : []),
+    ...THEMES.map(([k, n, e]) => [k, n, e, tous.filter(i => classementDe(i)[0] === k).length])]
+    .filter(p => p[3]).map(([k, n, e, nb]) => `<button class="puce ${filtre === k ? "actif" : ""}" data-filtre-ing="${k}">${e} ${esc(n)} <small>${nb}</small></button>`).join("");
+
   let html = `<div class="carte"><h2>Ingrédients et prix (${tous.length})</h2>
-    <div class="rangee"><input type="text" id="recherche-ing" placeholder="Rechercher un ingrédient…" value="${esc(state.rechercheIng || "")}">
+    <div class="rangee"><input type="text" id="recherche-ing" placeholder="🔎 Rechercher un ingrédient…" value="${esc(state.rechercheIng || "")}">
       <button class="btn" data-action="ajouter-ingredients" style="flex:0 0 auto">➕ Ajouter</button></div>
-    ${nbMaison ? `<p class="aide">Dont ${nbMaison} ajouté${nbMaison > 1 ? "s" : ""} par toi (badge « maison »).</p>` : ""}
-    <p class="aide">Prix au kg, au litre ou à la pièce. Tu peux les corriger à la main.</p>
-    <p class="aide">Les fruits et légumes peuvent être mis à jour avec <strong>${LIEN_OP}</strong> : des prix relevés en magasin par des particuliers (base libre d'${LIEN_OFF}, sans lien avec les enseignes).</p>
-    ${state.prixServeur ? `<p class="aide">Prix reçus du serveur Panki Popote le ${esc(state.prixServeur.date || "?")} · zone : ${esc(descriptionZone())}. Clique sur « Open Prices » pour voir les relevés magasin par magasin.</p>`
-      : `<div class="btns"><button class="btn secondaire" data-action="openprices">🔄 Mettre à jour avec Open Prices</button></div>`}
-    <p class="aide" id="op-etat"></p>
-    ${blocTicket()}
-    <table><tr><th>Ingrédient</th><th>Conv.</th><th>Bio</th><th>Source</th></tr>`;
-  let rayon = null;
-  for (const i of liste) {
-    if (i.rayon !== rayon) { rayon = i.rayon; html += `<tr class="rayon"><th colspan="4">${esc(rayon)}</th></tr>`; }
-    const surl = state.ingSurligne && state.ingSurligne.has(i.id);
-    html += `<tr${surl ? ' class="surligne"' : ""}><td>${esc(i.nom)} <small class="aide">/${i.unite}</small>${i.perso ? `<span class="badge perso">maison</span> <button class="icone" title="Supprimer" data-supprimer-ing="${esc(i.id)}">🗑️</button>` : ""}</td>
-      <td><input type="number" step="0.01" min="0" data-prix="${esc(i.id)}" data-type="conv" value="${i.conv}"></td>
-      <td><input type="number" step="0.01" min="0" data-prix="${esc(i.id)}" data-type="bio" value="${i.bio}"></td>
-      <td><small class="aide">${i.perso && i.source !== "openprices" && i.source !== "toi" ? "toi" : i.source === "openprices" ? `<a href="#" data-releves="${esc(i.id)}">Open Prices${libelleEchelle(i.echelle)}</a>${i.releves ? ` · ${i.releves.conv}+${i.releves.bio} relevés` : ""}` : i.source === "toi" ? "toi" : "estimation"}</small></td></tr>`;
+    <div class="puces">${puces}</div>
+    <p class="aide">Prix au kg, au litre ou à la pièce : touche un prix pour le corriger.</p>
+    <details class="infos-prix"><summary>D'où viennent les prix ?</summary>
+      <p class="aide">Les fruits et légumes peuvent être mis à jour avec <strong>${LIEN_OP}</strong> : des prix relevés en magasin par des particuliers (base libre d'${LIEN_OFF}, sans lien avec les enseignes). Les autres sont des estimations, que tu peux corriger.</p>
+      ${state.prixServeur ? `<p class="aide">Prix reçus du serveur Panki Popote le ${esc(state.prixServeur.date || "?")} · zone : ${esc(descriptionZone())}. Touche « Open Prices » sous un ingrédient pour voir les relevés magasin par magasin.</p>`
+        : `<div class="btns"><button class="btn secondaire" data-action="openprices">🔄 Mettre à jour avec Open Prices</button></div>`}
+      <p class="aide" id="op-etat"></p>
+      ${blocTicket()}
+    </details></div>`;
+
+  if (!liste.length) {
+    html += `<div class="carte vide"><p>Aucun ingrédient ne correspond.</p><button class="btn" data-action="ajouter-ingredients">➕ L'ajouter</button></div>`;
+  } else {
+    // regroupement thème > forme, dans l'ordre du sélecteur
+    const ordreTheme = k => k === "__mes" ? -1 : THEMES.findIndex(t => t[0] === k);
+    const groupes = new Map();
+    for (const i of liste) {
+      const [th, fo] = filtre === "__mes" ? ["__mes", ""] : classementDe(i);
+      const cle = th + "|" + fo;
+      if (!groupes.has(cle)) groupes.set(cle, { th, fo, items: [] });
+      groupes.get(cle).items.push(i);
+    }
+    const tri = [...groupes.values()].sort((a, b) => ordreTheme(a.th) - ordreTheme(b.th) ||
+      (THEMES.find(t => t[0] === a.th)?.[3].indexOf(a.fo) ?? 0) - (THEMES.find(t => t[0] === b.th)?.[3].indexOf(b.fo) ?? 0));
+    let themeCourant = null;
+    for (const g of tri) {
+      const t = g.th === "__mes" ? ["__mes", "Mes ingrédients", "⭐", [""]] : THEMES.find(x => x[0] === g.th);
+      if (g.th !== themeCourant) {
+        if (themeCourant !== null) html += `</div>`;
+        themeCourant = g.th;
+        html += `<div class="carte groupe-ing"><h3>${t[2]} ${esc(t[1])}</h3>`;
+      }
+      if (t[3].length > 1 && g.fo) html += `<div class="forme-titre">${esc(g.fo)}</div>`;
+      for (const i of g.items.sort((a, b) => a.nom.localeCompare(b.nom))) html += ligneIngredient(i);
+    }
+    html += `</div>`;
   }
-  if (!liste.length) html += `<tr><td colspan="4" class="aide">Aucun ingrédient ne correspond. <button class="lien" data-action="ajouter-ingredients">L'ajouter ?</button></td></tr>`;
-  el.innerHTML = html + `</table></div>`;
+  el.innerHTML = html;
   const champ = $("#recherche-ing");
   champ.oninput = () => { state.rechercheIng = champ.value; rendreIngredients(); const c = $("#recherche-ing"); c.focus(); c.setSelectionRange(c.value.length, c.value.length); };
+}
+
+function ligneIngredient(i) {
+  const surl = state.ingSurligne && state.ingSurligne.has(i.id);
+  const source = i.source === "openprices"
+    ? `<a href="#" data-releves="${esc(i.id)}">Open Prices${libelleEchelle(i.echelle)}</a>${i.releves ? ` · ${i.releves.conv + i.releves.bio} relevés` : ""}`
+    : i.source === "toi" || i.perso ? "prix saisi par toi" : "estimation";
+  return `<div class="ing-ligne${surl ? " surligne" : ""}">
+    <div class="ing-nom"><strong>${esc(i.nom)}</strong>${i.perso ? ' <span class="badge perso">maison</span>' : ""}
+      <small class="aide">par ${esc(i.unite)} · ${source}</small></div>
+    <label class="ing-prix">conv.<input type="number" step="0.01" min="0" inputmode="decimal" data-prix="${esc(i.id)}" data-type="conv" value="${i.conv}"></label>
+    <label class="ing-prix bio">bio<input type="number" step="0.01" min="0" inputmode="decimal" data-prix="${esc(i.id)}" data-type="bio" value="${i.bio}"></label>
+    ${i.perso ? `<button class="icone" title="Supprimer" data-supprimer-ing="${esc(i.id)}">🗑️</button>` : `<span class="ing-vide"></span>`}
+  </div>`;
 }
 
 // ---------- Rendu : Réglages ----------
@@ -1095,6 +1135,7 @@ document.addEventListener("click", e => {
   else if (d.action === "fiche-plus") { $("#fiches").insertAdjacentHTML("beforeend", ficheIngredient()); $("#fiches .fiche-ing:last-child .fi-nom").focus(); }
   else if (d.action === "enregistrer-ingredients") enregistrerIngredients();
   else if (d.supprimerIng) supprimerIngredient(d.supprimerIng);
+  else if (d.filtreIng) { state.filtreThemeIng = d.filtreIng; rendreIngredients(); }
   else if (d.action === "ligne-ingr") { $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr()); ouvrirChoix($("#f-ingr .f-ligne:last-child")); }
   else if (d.action === "choisir-ing") ouvrirChoix(t.closest(".f-ligne"));
   else if (d.action === "retirer-ligne") { const l = t.closest(".f-ligne"); if (l.nextElementSibling && l.nextElementSibling.classList.contains("f-nouvel")) l.nextElementSibling.remove(); l.remove(); }

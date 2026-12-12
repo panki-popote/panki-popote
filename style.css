@@ -223,3 +223,16 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .tuile small { color: var(--gris); font-size: .75rem; }
 .tuile.theme { min-height: 92px; justify-content: center; font-weight: 600; }
 .choix-creer { margin-top: 12px; }
+
+/* Onglet Ingrédients */
+.groupe-ing h3 { margin: 0 0 6px; }
+.forme-titre { font-size: .8rem; font-weight: 700; color: var(--vert); text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 2px; }
+.ing-ligne { display: grid; grid-template-columns: 1fr 74px 74px 30px; gap: 8px; align-items: center; padding: 8px 4px; border-bottom: 1px solid #f0ede6; border-radius: 6px; }
+.ing-ligne:last-child { border-bottom: 0; }
+.ing-nom { min-width: 0; }
+.ing-nom small { display: block; margin-top: 1px; }
+.ing-prix { display: flex; flex-direction: column; font-size: .7rem; color: var(--gris); margin: 0; }
+.ing-prix input { width: 100%; padding: 6px; margin-top: 1px; }
+.ing-prix.bio { color: var(--vert); }
+.ing-ligne.surligne { background: #fff4cc; transition: background 1s; }
+.infos-prix summary { cursor: pointer; color: var(--vert); font-size: .9rem; margin-top: 6px; }
