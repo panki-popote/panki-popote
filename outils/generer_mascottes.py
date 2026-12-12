@@ -105,18 +105,13 @@ def svg(inner, taille=None):
     t = f' width="{taille}" height="{taille}"' if taille else ""
     return f'<svg viewBox="0 0 200 200"{t} xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">{inner}</svg>'
 
-def poulet():
-    # poulet rôti kawaii : corps doré, deux pilons dressés avec leurs papillotes
-    DORE="#d98b3a"; DORE2="#f0b35e"
-    g=''
-    for (x,r) in [(64,-22),(136,22)]:
-        g+=f'<g transform="rotate({r} {x} 110)"><ellipse cx="{x}" cy="84" rx="15" ry="26" fill="{DORE}"/>'
-        g+=f'<rect x="{x-5}" y="44" width="10" height="22" rx="4" fill="#fffaf0" stroke="#e6dfd0" stroke-width="2"/>'
-        g+=f'<circle cx="{x-5}" cy="44" r="6" fill="#fffaf0" stroke="#e6dfd0" stroke-width="2"/><circle cx="{x+5}" cy="44" r="6" fill="#fffaf0" stroke="#e6dfd0" stroke-width="2"/></g>'
-    g+=f'<ellipse cx="100" cy="134" rx="66" ry="50" fill="{DORE}"/>'
-    g+=f'<ellipse cx="100" cy="126" rx="52" ry="36" fill="{DORE2}"/>'
-    g+=f'<path d="M68 108 q10 -10 22 -4 M112 102 q12 -8 24 2" stroke="#fff3d6" stroke-width="5" fill="none" stroke-linecap="round" opacity=".7"/>'
-    g+=visage(100,134,0.8)
+def pomme():
+    # pomme rouge kawaii : queue, feuille et reflet
+    g=f'<path d="M100 60 C70 38 28 52 30 104 C32 150 62 190 100 178 C138 190 168 150 170 104 C172 52 130 38 100 60 Z" fill="{TOMATE}"/>'
+    g+=f'<path d="M56 84 q8 -16 24 -18" stroke="#fff" stroke-opacity=".45" stroke-width="7" fill="none" stroke-linecap="round"/>'
+    g+=f'<path d="M100 62 q-2 -22 8 -34" stroke="{BOIS}" stroke-width="7" fill="none" stroke-linecap="round"/>'
+    g+=f'<path d="M108 40 q22 -22 44 -8 q-20 22 -44 8 Z" fill="{VERT2}"/>'
+    g+=visage(100,120,0.8)
     return g
 
 def brioche():
@@ -140,8 +135,8 @@ def yaourt():
     return g
 
 def carrousel():
-    # poulet, brioche, yaourt puis brocoli défilent (animation CSS) ; sans animation, seul le brocoli se voit
-    g='<g class="ca ca-1">'+poulet()+'</g>'
+    # brocoli, pomme, brioche, yaourt puis retour du brocoli (animation CSS) ; sans animation, seul le brocoli se voit
+    g='<g class="ca ca-1">'+pomme()+'</g>'
     g+='<g class="ca ca-2">'+brioche()+'</g>'
     g+='<g class="ca ca-3">'+yaourt()+'</g>'
     g+='<g class="ca ca-4">'+brocoli(0,6,1.0)+'</g>'
