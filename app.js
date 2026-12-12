@@ -1120,8 +1120,8 @@ const MASCOTTE_ONGLET = {
   semaine: ["chef", "Le chef T-rex a préparé ta semaine."],
   courses: ["courses", "Panier prêt ? On file faire les courses !"],
   recettes: ["cocotte", "Qu'est-ce qu'on mijote aujourd'hui ?"],
-  ingredients: ["brocoli", "Des prix citoyens, relevés près de chez toi."],
-  reglages: ["brocoli", "Dis-nous ce que tu aimes, et ce que tu n'aimes pas."],
+  ingredients: ["carrousel", "Des prix citoyens, relevés près de chez toi."],
+  reglages: ["carrousel", "Dis-nous ce que tu aimes, et ce que tu n'aimes pas."],
   projet: ["calin", "Merci de faire vivre Panki Popote !"],
 };
 const dessin = cle => (typeof MASCOTTES !== "undefined" && MASCOTTES[cle]) || "";

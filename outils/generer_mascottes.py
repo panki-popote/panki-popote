@@ -105,6 +105,48 @@ def svg(inner, taille=None):
     t = f' width="{taille}" height="{taille}"' if taille else ""
     return f'<svg viewBox="0 0 200 200"{t} xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">{inner}</svg>'
 
+def poulet():
+    # poulet rôti kawaii : corps doré, deux pilons dressés avec leurs papillotes
+    DORE="#d98b3a"; DORE2="#f0b35e"
+    g=''
+    for (x,r) in [(64,-22),(136,22)]:
+        g+=f'<g transform="rotate({r} {x} 110)"><ellipse cx="{x}" cy="84" rx="15" ry="26" fill="{DORE}"/>'
+        g+=f'<rect x="{x-5}" y="44" width="10" height="22" rx="4" fill="#fffaf0" stroke="#e6dfd0" stroke-width="2"/>'
+        g+=f'<circle cx="{x-5}" cy="44" r="6" fill="#fffaf0" stroke="#e6dfd0" stroke-width="2"/><circle cx="{x+5}" cy="44" r="6" fill="#fffaf0" stroke="#e6dfd0" stroke-width="2"/></g>'
+    g+=f'<ellipse cx="100" cy="134" rx="66" ry="50" fill="{DORE}"/>'
+    g+=f'<ellipse cx="100" cy="126" rx="52" ry="36" fill="{DORE2}"/>'
+    g+=f'<path d="M68 108 q10 -10 22 -4 M112 102 q12 -8 24 2" stroke="#fff3d6" stroke-width="5" fill="none" stroke-linecap="round" opacity=".7"/>'
+    g+=visage(100,134,0.8)
+    return g
+
+def brioche():
+    # tranche de brioche : croûte dorée, mie moelleuse, quelques trous
+    CROUTE="#c9772e"; MIE="#fde5ae"
+    forme="M44 186 L44 104 C22 98 22 52 58 44 C70 22 130 22 142 44 C178 52 178 98 156 104 L156 186 Z"
+    g=f'<path d="{forme}" fill="{CROUTE}"/>'
+    g+=f'<path transform="translate(100 112) scale(.86) translate(-100 -112)" d="{forme}" fill="{MIE}"/>'
+    for (cx,cy,r) in [(70,70,4),(126,62,3),(136,166,4),(64,164,3),(104,52,3)]:
+        g+=f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#efc77c"/>'
+    g+=visage(100,122,0.8)
+    return g
+
+def yaourt():
+    # pot de yaourt : pot blanc, couvercle et étiquette
+    g=f'<path d="M50 78 L150 78 L138 182 Q137 190 128 190 L72 190 Q63 190 62 182 Z" fill="#fffdf8" stroke="#e6dfd0" stroke-width="3"/>'
+    g+=f'<rect x="42" y="62" width="116" height="20" rx="8" fill="#7cb7e8"/>'
+    g+=f'<path d="M150 66 q18 -10 26 4 q-8 8 -26 4 Z" fill="#7cb7e8"/>'
+    g+=f'<path d="M58 106 L142 106 L136 156 L64 156 Z" fill="#dcecfa"/>'
+    g+=visage(100,128,0.8)
+    return g
+
+def carrousel():
+    # poulet, brioche, yaourt puis brocoli défilent (animation CSS) ; sans animation, seul le brocoli se voit
+    g='<g class="ca ca-1">'+poulet()+'</g>'
+    g+='<g class="ca ca-2">'+brioche()+'</g>'
+    g+='<g class="ca ca-3">'+yaourt()+'</g>'
+    g+='<g class="ca ca-4">'+brocoli(0,6,1.0)+'</g>'
+    return g
+
 MASCOTTES = {
     "chef": trex(0, 8, 1.0, toque=True, cuillere=True),
     "brocoli": brocoli(0, 6, 1.0),
@@ -112,6 +154,7 @@ MASCOTTES = {
     "cocotte": cocotte_brocoli(),
     "calin": calin(),
     "courses": courses(),
+    "carrousel": carrousel(),
 }
 
 def icone(taille_fond=200):
