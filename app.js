@@ -212,6 +212,7 @@ const OBJECTIFS = {
   kcal: { k: 0, sens: -1, nom: "Plus léger (moins de calories)" },
 };
 const nutriDispo = () => typeof NUTRITION !== "undefined";
+const PORTIONS = [[0.5, "½"], [0.75, "¾"], [1, "1"], [1.25, "1 ¼"], [1.5, "1 ½"], [2, "2"]];
 function nutritionRecette(r) {
   if (!nutriDispo() || !r || !r.ingr || !r.ingr.length) return null;
   const t = NUTRI.map(() => 0); let manquants = 0;
@@ -378,16 +379,31 @@ function htmlJours(c) {
   for (let j = 0; j < R.jours; j++) {
     const slots = state.plan.map((s, i) => ({ s, i })).filter(x => x.s.jour === j);
     if (!slots.length) continue;
-    html += `<div class="jour"><div class="jour-titre">${JOURS[j % 7]}</div>`;
+    const suivi = R.suiviCalories && nutriDispo();
+    let kcalJour = 0, manque = false, lignes = "";
     for (const { s, i } of slots) {
       const r = recette(s.recette);
       if (!r) continue;
       const cr = cout(besoinsRecette(r), c.bioSet, c.ing);
-      html += `<div class="repas"><span class="moment">${s.moment}</span>
+      let ligneKcal = "";
+      if (suivi) {
+        const nr = nutritionRecette(r), q = s.portion || 1;
+        if (nr) kcalJour += nr.v[0] * q; else manque = true;
+        ligneKcal = `<div class="repas-kcal"><span>${nr ? `≈ <strong>${Math.round(nr.v[0] * q)} kcal</strong>` : "calories inconnues"}</span>
+          <label>portion mangée <select data-portion="${i}">${PORTIONS.map(([v, t]) => `<option value="${v}" ${v === q ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>`;
+      }
+      lignes += `<div class="repas"><span class="moment">${s.moment}</span>
         <span class="nom" data-voir="${esc(r.id)}">${esc(r.nom)}${badgesRegime(r)}${r.perso ? '<span class="badge perso">maison</span>' : ""}${r.partagee ? '<span class="badge partagee">partagée</span>' : ""}</span>
         <span class="prix">${euros(cr)}</span>
-        <button class="icone" title="Changer ce repas" data-remplacer="${i}">🔄</button></div>`;
+        <button class="icone" title="Changer ce repas" data-remplacer="${i}">🔄</button>${ligneKcal}</div>`;
     }
+    let totalJour = "";
+    if (suivi && kcalJour > 0) {
+      const rep = +R.repereKcal || 0;
+      totalJour = `<span class="kcal-jour">≈ ${Math.round(kcalJour)} kcal${manque ? " (+ ?)" : ""}${rep ? ` sur ${rep}` : ""}</span>`
+        + (rep ? `<span class="barre-kcal"><span style="width:${Math.min(100, kcalJour / rep * 100).toFixed(0)}%"></span></span>` : "");
+    }
+    html += `<div class="jour"><div class="jour-titre">${JOURS[j % 7]}${totalJour}</div>${lignes}`;
     html += `</div>`;
   }
   return html;
@@ -910,6 +926,9 @@ function rendreReglages() {
     <div class="carte"><h2>Équilibre des menus</h2>
     <p class="aide">Panki Popote estime les calories et les nutriments de chaque plat d'après la ${MENTION_CIQUAL}. Coche un ou plusieurs objectifs : les plats qui vont dans ce sens sortiront plus souvent.</p>
     ${Object.entries(OBJECTIFS).map(([k, o]) => `<label class="case"><input type="checkbox" data-objectif="${k}" ${(R.objectifs || []).includes(k) ? "checked" : ""}> ${o.nom}</label>`).join("")}
+    <label class="case"><input type="checkbox" data-suivi-calories ${R.suiviCalories ? "checked" : ""}> Afficher les calories de chaque jour, avec la portion mangée</label>
+    ${R.suiviCalories ? `<label class="champ-repere">Repère par jour (facultatif) <input type="number" inputmode="numeric" min="0" step="50" placeholder="ex. 2000" value="${R.repereKcal || ""}" data-repere-kcal> kcal</label>
+    <p class="aide">Le total ne compte que les repas du menu (pas le petit-déjeuner ni les en-cas). Le repère dépend de chacun : âge, taille, activité…</p>` : ""}
     <p class="aide">💡 Cholestérol : les conseils portent surtout sur les <strong>graisses saturées</strong> (à réduire) et les <strong>fibres</strong> (à augmenter), plus que sur les glucides.</p>
     <p class="aide">Ce sont des estimations, pas un avis médical : pour un régime prescrit, suis les conseils de ton médecin ou d'un·e diététicien·ne.</p></div>
     <div class="carte"><h2>Serveur Panki Popote</h2>
@@ -1310,6 +1329,9 @@ document.addEventListener("change", e => {
     state.reglages.repas = ["midi", "soir"].filter(m => s.has(m)); sauver();
     if (state.accueilOuvert) rendreAccueil();
   }
+  else if (t.hasAttribute("data-suivi-calories")) { state.reglages.suiviCalories = t.checked; sauver(); rendreReglages(); rendreSemaine(); }
+  else if (t.hasAttribute("data-repere-kcal")) { const v = parseInt(t.value, 10); state.reglages.repereKcal = v > 0 ? v : 0; sauver(); rendreSemaine(); }
+  else if (d.portion !== undefined) { const sl = state.plan[+d.portion]; if (sl) { sl.portion = +t.value; sauver(); rendreSemaine(); } }
   else if (d.objectif) {
     const s = new Set(state.reglages.objectifs || []); t.checked ? s.add(d.objectif) : s.delete(d.objectif);
     state.reglages.objectifs = Object.keys(OBJECTIFS).filter(o => s.has(o)); sauver(); rendreSemaine();
