@@ -195,9 +195,66 @@ function badgesRegime(r) {
   return carnet + (reg === "vegan" ? '<span class="badge vegan">vegan</span>' : reg === "vege" ? '<span class="badge vege">végé</span>' : "");
 }
 // poids d'une recette selon les ingrédients aimés
-const poids = r => 1 + 2 * r.ingr.filter(([id]) => state.gouts[id] === 1).length;
-// tirage pondéré (les recettes avec des ingrédients aimés sortent plus souvent)
-const melangerPondere = a => a.map(r => ({ r, k: Math.pow(Math.random(), 1 / poids(r)) })).sort((x, y) => y.k - x.k).map(x => x.r);
+const poids = (r, med) => (1 + 2 * r.ingr.filter(([id]) => state.gouts[id] === 1).length) * facteurNutri(r, med);
+// tirage pondéré (les recettes avec des ingrédients aimés, ou qui vont dans le sens des objectifs d'équilibre, sortent plus souvent)
+const melangerPondere = a => { const med = medianesNutri(a); return a.map(r => ({ r, k: Math.pow(Math.random(), 1 / poids(r, med)) })).sort((x, y) => y.k - x.k).map(x => x.r); };
+
+// ---------- Nutrition : estimations d'après la table Ciqual (Anses) ----------
+const NUTRI = [["kcal", "Énergie", "kcal"], ["prot", "Protéines", "g"], ["gluc", "Glucides", "g"], ["sucres", "dont sucres", "g"],
+  ["lip", "Lipides", "g"], ["ags", "dont graisses saturées", "g"], ["fibres", "Fibres", "g"], ["sel", "Sel", "g"]];
+// objectifs d'équilibre : indice dans NUTRI, sens (-1 : moins, +1 : plus)
+const OBJECTIFS = {
+  glucides: { k: 2, sens: -1, nom: "Moins de glucides" },
+  sucres: { k: 3, sens: -1, nom: "Moins de sucres" },
+  ags: { k: 5, sens: -1, nom: "Moins de graisses saturées" },
+  sel: { k: 7, sens: -1, nom: "Moins de sel" },
+  fibres: { k: 6, sens: 1, nom: "Plus de fibres" },
+  kcal: { k: 0, sens: -1, nom: "Plus léger (moins de calories)" },
+};
+const nutriDispo = () => typeof NUTRITION !== "undefined";
+function nutritionRecette(r) {
+  if (!nutriDispo() || !r || !r.ingr || !r.ingr.length) return null;
+  const t = NUTRI.map(() => 0); let manquants = 0;
+  for (const [id, q] of r.ingr) {
+    const n = NUTRITION[id];
+    if (!n) { manquants++; continue; }
+    const g = q * n.g;
+    n.v.forEach((x, k) => t[k] += x * g / 100);
+  }
+  if (manquants === r.ingr.length) return null;
+  return { v: t.map(x => x / (r.portions || 4)), manquants };
+}
+function medianesNutri(pool) {
+  const obj = (state.reglages.objectifs || []).filter(o => OBJECTIFS[o]);
+  if (!obj.length) return null;
+  const med = {};
+  for (const o of obj) {
+    const vals = pool.map(r => nutritionRecette(r)).filter(Boolean).map(n => n.v[OBJECTIFS[o].k]);
+    if (vals.length) med[o] = Math.max(mediane(vals), 0.01);
+  }
+  return med;
+}
+function facteurNutri(r, med) {
+  if (!med) return 1;
+  const n = nutritionRecette(r); if (!n) return 1;
+  let f = 1;
+  for (const [o, m] of Object.entries(med)) {
+    const { k, sens } = OBJECTIFS[o], x = Math.max(n.v[k], 0.01);
+    f *= Math.pow(sens < 0 ? m / x : x / m, 2);
+  }
+  return Math.min(30, Math.max(0.02, f));
+}
+const fmtNutri = (x, u) => u === "kcal" ? Math.round(x) + " kcal" : (x < 10 ? x.toFixed(1).replace(".", ",") : Math.round(x)) + " g";
+function tableauNutri(v, titre) {
+  return `<table class="nutri"><caption>${titre}</caption>${NUTRI.map(([c, nom, u], k) =>
+    `<tr class="${nom.startsWith("dont") ? "dont" : ""} ${(state.reglages.objectifs || []).some(o => OBJECTIFS[o] && OBJECTIFS[o].k === k) ? "vise" : ""}"><th>${nom}</th><td>${fmtNutri(v[k], u)}</td></tr>`).join("")}</table>`;
+}
+const MENTION_CIQUAL = `<a href="https://ciqual.anses.fr/" target="_blank" rel="noopener">table Ciqual</a> de l'Anses`;
+function nutritionSemaine(plan) {
+  const t = NUTRI.map(() => 0); let n = 0, incomplets = 0;
+  for (const s of plan || []) { const nr = nutritionRecette(recette(s.recette)); if (!nr) { incomplets++; continue; } n++; if (nr.manquants) incomplets++; nr.v.forEach((x, k) => t[k] += x); }
+  return n ? { v: t.map(x => x / n), n, incomplets } : null;
+}
 
 // ---------- Génération du menu ----------
 function poolRecettes(saisonStricte = false) {
@@ -261,7 +318,7 @@ function remplacer(index) {
   let choix = pool.filter(r => !utilisees.has(r.id));
   if (!choix.length) choix = pool.filter(r => r.id !== state.plan[index].recette);
   if (!choix.length) return;
-  state.plan[index].recette = choix[Math.floor(Math.random() * choix.length)].id;
+  state.plan[index].recette = melangerPondere(choix)[0].id;
   sauver(); rendreTout();
 }
 
@@ -306,6 +363,12 @@ function htmlResBas(c) {
   const R = state.reglages;
   let html = `<p class="aide resume">Budget : <strong>${euros(R.budget)}</strong> ${c.total > R.budget ? `· <span class="rouge">dépassé de ${euros(c.total - R.budget)}</span>` : `· reste ${euros(R.budget - c.total)}`}
     · ${euros(c.total / Math.max(1, state.plan.length) / R.personnes)} par repas et par personne</p>`;
+  const ns = nutritionSemaine(state.plan);
+  if (ns) {
+    const v = ns.v, obj = (R.objectifs || []).filter(o => OBJECTIFS[o]);
+    html += `<p class="aide resume nutri-semaine">≈ <strong>${Math.round(v[0])} kcal</strong> par repas et par personne · glucides ${fmtNutri(v[2], "g")} · graisses saturées ${fmtNutri(v[5], "g")} · fibres ${fmtNutri(v[6], "g")} · sel ${fmtNutri(v[7], "g")}
+      <br><span class="petit-texte">Moyenne estimée${ns.incomplets ? " (hors ingrédients sans données)" : ""}, d'après la ${MENTION_CIQUAL}${obj.length ? ` · objectifs : ${obj.map(o => OBJECTIFS[o].nom.toLowerCase()).join(", ")}` : ""}</span></p>`;
+  }
   return html;
 }
 
@@ -483,6 +546,10 @@ function voirRecette(id) {
     ingHtml = `<h3>Ingrédients</h3><ul>${r.lignes.map(l => `<li>${esc(l)}</li>`).join("")}</ul>`;
   }
   if (r.extras && r.extras.length) ingHtml += `<p class="aide"><strong>Du placard :</strong> ${r.extras.map(esc).join(" · ")}</p>`;
+  const nr = nutritionRecette(r);
+  if (nr) ingHtml += `<details class="bloc-nutri"><summary>🥗 Valeurs nutritionnelles : ≈ ${Math.round(nr.v[0])} kcal par portion</summary>
+    ${tableauNutri(nr.v, "Estimation pour une portion")}
+    <p class="aide">Calcul d'après la ${MENTION_CIQUAL} (aliments crus), hors ingrédients du placard${nr.manquants ? ` et hors ${nr.manquants} ingrédient${nr.manquants > 1 ? "s" : ""} sans données` : ""}. Ce sont des repères, pas une étiquette.</p></details>`;
   ouvrirModale(`<h2>${esc(r.nom)}</h2>${entete}${ingHtml}
     <h3>Préparation</h3><ol class="etapes">${(r.etapes || []).map(e => `<li>${esc(e)}</li>`).join("")}</ol>
     ${r.note ? `<p class="aide">ℹ️ ${esc(r.note)}</p>` : ""}
@@ -840,6 +907,11 @@ function rendreReglages() {
     <label>Saison (mois)</label><select data-reglage="mois">${NOMS_MOIS.map((m, k) => `<option value="${k + 1}" ${R.mois === k + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
     </div>
     <div class="carte"><h2>Régime et goûts</h2>${htmlRegimeGouts()}</div>
+    <div class="carte"><h2>Équilibre des menus</h2>
+    <p class="aide">Panki Popote estime les calories et les nutriments de chaque plat d'après la ${MENTION_CIQUAL}. Coche un ou plusieurs objectifs : les plats qui vont dans ce sens sortiront plus souvent.</p>
+    ${Object.entries(OBJECTIFS).map(([k, o]) => `<label class="case"><input type="checkbox" data-objectif="${k}" ${(R.objectifs || []).includes(k) ? "checked" : ""}> ${o.nom}</label>`).join("")}
+    <p class="aide">💡 Cholestérol : les conseils portent surtout sur les <strong>graisses saturées</strong> (à réduire) et les <strong>fibres</strong> (à augmenter), plus que sur les glucides.</p>
+    <p class="aide">Ce sont des estimations, pas un avis médical : pour un régime prescrit, suis les conseils de ton médecin ou d'un·e diététicien·ne.</p></div>
     <div class="carte"><h2>Serveur Panki Popote</h2>
     <p class="aide">Le serveur partage les recettes entre utilisateurs et fournit les prix ${LIEN_OP} de ta région. Aucune donnée personnelle n'y est envoyée.</p>
     <label>Adresse du serveur</label><input type="text" id="adresse-serveur" placeholder="http://…" value="${esc(state.serveur)}">
@@ -1237,6 +1309,11 @@ document.addEventListener("change", e => {
     const s = new Set(state.reglages.repas); t.checked ? s.add(d.repas) : s.delete(d.repas);
     state.reglages.repas = ["midi", "soir"].filter(m => s.has(m)); sauver();
     if (state.accueilOuvert) rendreAccueil();
+  }
+  else if (d.objectif) {
+    const s = new Set(state.reglages.objectifs || []); t.checked ? s.add(d.objectif) : s.delete(d.objectif);
+    state.reglages.objectifs = Object.keys(OBJECTIFS).filter(o => s.has(o)); sauver(); rendreSemaine();
+    toast("Objectif pris en compte à la prochaine génération du menu.");
   }
   else if (d.reglage) {
     const k = d.reglage;

@@ -14,6 +14,11 @@ Ouvrir `index.html` dans le navigateur (double-clic). Aucune installation.
 - Export / import JSON dans Réglages pour sauvegarder ou partager ses recettes.
 - Prix : estimations moyennes, modifiables dans l'onglet Ingrédients.
 
+## Valeurs nutritionnelles
+Les calories et nutriments des plats (par portion) sont **estimés** à partir de la table **Ciqual** de l'Anses
+(Licence Ouverte, https://ciqual.anses.fr/). `nutrition.js` est généré par `outils/generer_nutrition.py`
+(correspondance ingrédient → code Ciqual + poids d'une unité). Les objectifs d'équilibre (Réglages) pondèrent le tirage des menus.
+
 ## Prix Open Prices
 Les prix des fruits et légumes peuvent venir d'**Open Prices** (prices.openfoodfacts.org) :
 des prix relevés en magasin par des particuliers, base libre gérée par l'association Open Food Facts.

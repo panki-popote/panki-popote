@@ -46,6 +46,7 @@ const FICHIERS_APP: &[(&str, &str, &str)] = &[
     ("/app.js", "app.js", "text/javascript; charset=utf-8"),
     ("/data.js", "data.js", "text/javascript; charset=utf-8"),
     ("/recettes_carnet.js", "recettes_carnet.js", "text/javascript; charset=utf-8"),
+    ("/nutrition.js", "nutrition.js", "text/javascript; charset=utf-8"),
     ("/config.js", "config.js", "text/javascript; charset=utf-8"),
     ("/prix_openprices.js", "prix_openprices.js", "text/javascript; charset=utf-8"),
     ("/sw.js", "sw.js", "text/javascript; charset=utf-8"),

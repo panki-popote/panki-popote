@@ -373,3 +373,14 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .anime .re-broco { animation: re-b 5s ease-in-out both; }
 @media (prefers-reduced-motion: reduce) { .anime .re-rouage1, .anime .re-rouage2, .anime .re-broco { animation: none; } }
 @media (max-width: 420px) { header .sous-titre { font-size: .8rem; } header h1 { font-size: 1.35rem; } #logo-entete svg { width: 50px; height: 50px; } }
+
+/* ---------- Valeurs nutritionnelles ---------- */
+.bloc-nutri { margin: 12px 0; border: 1px solid #e3dfd5; border-radius: 10px; padding: 8px 12px; background: #fbfaf5; }
+.bloc-nutri summary { cursor: pointer; font-weight: 600; color: var(--vert); }
+table.nutri { border-collapse: collapse; width: 100%; max-width: 360px; margin: 8px 0; font-size: .92rem; }
+table.nutri caption { text-align: left; font-size: .85rem; color: #6b6b6b; padding-bottom: 4px; }
+table.nutri th { text-align: left; font-weight: 500; padding: 3px 0; border-bottom: 1px solid #eee; }
+table.nutri td { text-align: right; padding: 3px 0; border-bottom: 1px solid #eee; white-space: nowrap; }
+table.nutri tr.dont th { padding-left: 14px; font-weight: 400; color: #6b6b6b; }
+table.nutri tr.vise th, table.nutri tr.vise td { color: var(--vert); font-weight: 700; }
+.nutri-semaine .petit-texte { font-size: .8rem; color: #8a8a8a; }
