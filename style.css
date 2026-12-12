@@ -288,3 +288,22 @@ tr.surligne td { background: #fff4cc; transition: background 1s; }
 .anime .c-coeur1 { animation: calin-coeur .45s ease-out 1.95s both; }
 .anime .c-coeur2 { animation: calin-coeur .45s ease-out 2.15s both; }
 @media (prefers-reduced-motion: reduce) { .anime .c-broco, .anime .c-dino, .anime .c-bras, .anime .c-coeur1, .anime .c-coeur2 { animation: none; } }
+
+/* Le chef : il fait tourner sa cuillère, puis sa toque lui tombe sur la tête */
+@keyframes chef-cuillere {
+  0% { transform: rotate(0); } 10% { transform: rotate(-28deg); } 20% { transform: rotate(14deg); }
+  30% { transform: rotate(-28deg); } 40% { transform: rotate(14deg); } 50% { transform: rotate(-28deg); }
+  60%, 100% { transform: rotate(0); }
+}
+@keyframes chef-toque {
+  0%, 52% { transform: translateY(-110px); }
+  68% { transform: translateY(0) scale(1.06, .86); }
+  76% { transform: translateY(-9px) scale(.97, 1.05); }
+  84% { transform: translateY(0) scale(1.03, .95); }
+  90%, 100% { transform: translateY(0) scale(1, 1); }
+}
+.ch-cuillere { transform-box: fill-box; transform-origin: 0% 100%; }
+.ch-toque { transform-box: fill-box; transform-origin: 50% 100%; }
+.anime .ch-cuillere { animation: chef-cuillere 2.4s ease-in-out both; }
+.anime .ch-toque { animation: chef-toque 2.4s cubic-bezier(.5, 0, .7, 1) both; }
+@media (prefers-reduced-motion: reduce) { .anime .ch-cuillere, .anime .ch-toque { animation: none; } }

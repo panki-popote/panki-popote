@@ -48,14 +48,17 @@ def trex(x=0,y=0,s=1.0, toque=False, cuillere=False, tient_brocoli=False):
     # bras minuscules
     g+=f'<path d="M126 132 q12 2 14 10" stroke="{VERT}" stroke-width="7" fill="none" stroke-linecap="round"/><path d="M118 140 q10 4 10 12" stroke="{VERT}" stroke-width="7" fill="none" stroke-linecap="round"/>'
     if cuillere:
-        g+=f'<path d="M142 140 L176 98" stroke="{BOIS}" stroke-width="7" stroke-linecap="round"/><ellipse cx="180" cy="92" rx="9" ry="13" transform="rotate(40 180 92)" fill="{BOIS}"/>'
+        # groupes nommés : l'appli fait tourner la cuillère et tomber la toque (animation CSS)
+        g+=f'<g class="ch-cuillere"><path d="M142 140 L176 98" stroke="{BOIS}" stroke-width="7" stroke-linecap="round"/><ellipse cx="180" cy="92" rx="9" ry="13" transform="rotate(40 180 92)" fill="{BOIS}"/></g>'
     if tient_brocoli:
         g+=brocoli(128,104,0.32,face=False)
     if toque:
+        g+='<g class="ch-toque">'
         g+=f'<rect x="82" y="30" width="52" height="20" rx="4" fill="#fff" stroke="#e6e0d4" stroke-width="2"/>'
         for (cx,cy,r) in [(88,20,14),(108,12,17),(128,20,14)]:
             g+=f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#fff" stroke="#e6e0d4" stroke-width="2"/>'
         g+=f'<rect x="80" y="24" width="56" height="12" fill="#fff"/>'
+        g+='</g>'
     return g+'</g>'
 
 def cocotte_brocoli():
