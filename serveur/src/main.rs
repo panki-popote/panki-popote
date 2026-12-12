@@ -265,6 +265,9 @@ fn ouvrir_base(chemin: &str) -> Connection {
          CREATE INDEX IF NOT EXISTS releves_ing ON releves (ingredient);
          CREATE TABLE IF NOT EXISTS ingredients_proposes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, donnees TEXT NOT NULL, statut TEXT NOT NULL, cree INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, genre TEXT NOT NULL, texte TEXT NOT NULL, contact TEXT,
+            cree INTEGER NOT NULL, lu INTEGER NOT NULL DEFAULT 0);
          CREATE TABLE IF NOT EXISTS stats (
             jour TEXT NOT NULL, cle TEXT NOT NULL, valeur TEXT NOT NULL, n INTEGER NOT NULL,
             PRIMARY KEY (jour, cle, valeur));",
@@ -311,9 +314,27 @@ fn nettoyer_recette(r: &Value) -> Result<Value, &'static str> {
     if ingr.is_empty() || ingr.len() > 40 {
         return Err("il faut entre 1 et 40 ingrédients");
     }
-    let etapes: Vec<Value> = r["etapes"].as_array().map(|a| a.iter().filter_map(|e| texte(e, 1000)).take(40).map(Value::from).collect()).unwrap_or_default();
+    let etapes: Vec<Value> = r["etapes"].as_array().map(|a| a.iter().filter_map(|e| texte(e, 1000)).map(|e| sans_numero(&e)).filter(|e| !e.is_empty()).take(40).map(Value::from).collect()).unwrap_or_default();
     let categorie = r["categorie"].as_str().filter(|c| ["plat", "occasion", "entree", "pain", "dessert", "sauce", "base"].contains(c)).unwrap_or("plat");
     Ok(json!({ "nom": nom, "portions": portions, "temps": temps, "mois": mois, "vege": r["vege"].as_bool().unwrap_or(false), "categorie": categorie, "ingr": ingr, "etapes": etapes }))
+}
+
+/// « 2. Versez… », « 3) Ajoutez… », « Étape 4 : … » -> le texte seul
+fn sans_numero(e: &str) -> String {
+    let t = e.trim();
+    let apres_etape = t.strip_prefix("Étape").or_else(|| t.strip_prefix("étape")).or_else(|| t.strip_prefix("Etape"));
+    let base = apres_etape.unwrap_or(t).trim_start();
+    let chiffres = base.chars().take_while(|c| c.is_ascii_digit()).count();
+    if chiffres == 0 || chiffres > 2 {
+        return t.to_string();
+    }
+    let reste = &base[chiffres..];
+    // « 2. », « 3) », « 4 : », « 5 - » ; un simple espace seulement après « Étape » (« 10 min » reste intact)
+    let separe = reste.starts_with(['.', ')', ':', '-', '–']) || (apres_etape.is_some() && (reste.is_empty() || reste.starts_with(char::is_whitespace)));
+    if !separe {
+        return t.to_string();
+    }
+    reste.trim_start_matches(|c: char| ['.', ')', ':', '-', '–'].contains(&c) || c.is_whitespace()).trim().to_string()
 }
 
 fn nettoyer_ingredient(i: &Value) -> Option<Value> {
@@ -384,6 +405,11 @@ async fn recettes_validees(State(app): State<S>) -> Json<Value> {
         .filter_map(|(id, d, m)| {
             let mut v: Value = serde_json::from_str(&d).ok()?;
             let mut r = v["recette"].take();
+            if let Some(et) = r["etapes"].as_array_mut() {
+                for e in et.iter_mut() {
+                    if let Some(x) = e.as_str() { *e = json!(sans_numero(x)); }
+                }
+            }
             r["id"] = json!(format!("partage_{id}"));
             r["modifie"] = json!(m);
             Some(r)
@@ -414,6 +440,18 @@ async fn envoyer_recette(
     c.execute("INSERT INTO recettes (donnees, statut, cree, modifie) VALUES (?1, 'attente', ?2, ?2)", params![donnees, t]).unwrap();
     let id = c.last_insert_rowid();
     Json(json!({ "ok": true, "id": format!("partage_{id}"), "statut": "attente" })).into_response()
+}
+
+/// Boîte à suggestions : idée, avis, problème…
+async fn envoyer_message(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, entetes: HeaderMap, Json(corps): Json<Value>) -> Response {
+    let Some(txt) = texte(&corps["texte"], 3000) else { return erreur(StatusCode::BAD_REQUEST, "message vide ou trop long (3000 caractères au plus)") };
+    if !envoi_autorise(&app, ip_client(&app, &entetes, adr)) {
+        return erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'envois, réessaie dans une heure");
+    }
+    let genre = corps["genre"].as_str().filter(|g| ["idee", "avis", "probleme", "autre"].contains(g)).unwrap_or("autre");
+    let contact = texte(&corps["contact"], 120);
+    app.base().execute("INSERT INTO messages (genre, texte, contact, cree) VALUES (?1, ?2, ?3, ?4)", params![genre, txt, contact, maintenant() as i64]).unwrap();
+    Json(json!({ "ok": true })).into_response()
 }
 
 /// Un utilisateur propose ses ingrédients « maison » pour qu'ils deviennent des références pour tous
@@ -661,7 +699,7 @@ async fn admin_liste(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketA
     Json(json!({ "recettes": v, "prix_date": meta(&c, "prix_date"), "maj": maj, "maj_demandee": demandee })).into_response()
 }
 
-async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>) -> Response {
+async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>, corps: Option<Json<Value>>) -> Response {
     if let Err(r) = controle_admin(&app, &h, adr) {
         return r;
     }
@@ -681,6 +719,24 @@ async fn admin_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<Socket
         }
         "refuser" => {
             c.execute("UPDATE recettes SET statut='refusee', modifie=?2 WHERE id=?1", params![id, t]).unwrap();
+        }
+        "modifier" => {
+            let Some(Json(corps)) = corps else { return erreur(StatusCode::BAD_REQUEST, "rien à enregistrer") };
+            let statut: Option<String> = c.query_row("SELECT statut FROM recettes WHERE id=?1", [id], |r| r.get(0)).optional().unwrap();
+            let Some(statut) = statut else { return erreur(StatusCode::NOT_FOUND, "recette inconnue") };
+            let recette = match nettoyer_recette(&corps["recette"]) {
+                Ok(r) => r,
+                Err(m) => return erreur(StatusCode::BAD_REQUEST, m),
+            };
+            let ingredients: Vec<Value> = corps["ingredients"].as_array().map(|a| a.iter().take(20).filter_map(nettoyer_ingredient).collect()).unwrap_or_default();
+            // une recette déjà publiée : ses nouveaux ingrédients sont mis à jour pour tous
+            if statut == "validee" {
+                for i in &ingredients {
+                    let _ = c.execute("INSERT OR REPLACE INTO ingredients (id, donnees) VALUES (?1, ?2)", params![i["id"].as_str().unwrap_or(""), i.to_string()]);
+                }
+            }
+            let donnees = json!({ "recette": recette, "ingredients": ingredients }).to_string();
+            c.execute("UPDATE recettes SET donnees=?2, modifie=?3 WHERE id=?1", params![id, donnees, t]).unwrap();
         }
         "supprimer" => {
             c.execute("DELETE FROM recettes WHERE id=?1", [id]).unwrap();
@@ -761,6 +817,32 @@ async fn admin_ingredient_action(State(app): State<S>, ConnectInfo(adr): Connect
         "retirer" => {
             c.execute("DELETE FROM ingredients WHERE id=?1", [&id]).unwrap();
         }
+        _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn admin_messages(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    let v: Vec<Value> = c.prepare("SELECT id, genre, texte, contact, cree, lu FROM messages ORDER BY lu, id DESC LIMIT 300").unwrap()
+        .query_map([], |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "genre": r.get::<_, String>(1)?, "texte": r.get::<_, String>(2)?,
+            "contact": r.get::<_, Option<String>>(3)?, "date": date_iso(r.get::<_, i64>(4)? as u64), "lu": r.get::<_, i64>(5)? != 0 })))
+        .unwrap().filter_map(|x| x.ok()).collect();
+    Json(json!({ "messages": v })).into_response()
+}
+
+async fn admin_message_action(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap, Path((id, action)): Path<(i64, String)>) -> Response {
+    if let Err(r) = controle_admin(&app, &h, adr) {
+        return r;
+    }
+    let c = app.base();
+    match action.as_str() {
+        "lu" => { c.execute("UPDATE messages SET lu=1 WHERE id=?1", [id]).unwrap(); }
+        "nonlu" => { c.execute("UPDATE messages SET lu=0 WHERE id=?1", [id]).unwrap(); }
+        "supprimer" => { c.execute("DELETE FROM messages WHERE id=?1", [id]).unwrap(); }
         _ => return erreur(StatusCode::BAD_REQUEST, "action inconnue"),
     }
     Json(json!({ "ok": true })).into_response()
@@ -1017,6 +1099,7 @@ async fn main() {
         .route("/api/regions", get(regions))
         .route("/api/recettes", get(recettes_validees).post(envoyer_recette))
         .route("/api/ingredients", post(proposer_ingredients))
+        .route("/api/messages", post(envoyer_message))
         .route("/api/prix", get(prix))
         .route("/api/releves", get(liste_releves))
         .route("/admin", get(page_admin))
@@ -1027,6 +1110,8 @@ async fn main() {
         .route("/api/admin/stats", get(admin_stats))
         .route("/api/admin/maj", post(admin_maj_site))
         .route("/api/admin/ingredients", get(admin_ingredients))
+        .route("/api/admin/messages", get(admin_messages))
+        .route("/api/admin/messages/{id}/{action}", post(admin_message_action))
         .route("/api/admin/ingredients/{id}/{action}", post(admin_ingredient_action))
         // tout le reste : uniquement les fichiers de l'appli listés dans FICHIERS_APP
         .fallback(get(fichier_app))
@@ -1043,4 +1128,19 @@ async fn main() {
     }
     println!();
     axum::serve(ecoute, routes.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sans_numero;
+    #[test]
+    fn numeros() {
+        assert_eq!(sans_numero("1.Dans un mixeur"), "Dans un mixeur");
+        assert_eq!(sans_numero("2. Versez"), "Versez");
+        assert_eq!(sans_numero("3) Ajoutez"), "Ajoutez");
+        assert_eq!(sans_numero("Étape 4 : cuire"), "cuire");
+        assert_eq!(sans_numero("10 min de cuisson"), "10 min de cuisson");
+        assert_eq!(sans_numero("Si vous n'avez pas"), "Si vous n'avez pas");
+        assert_eq!(sans_numero("200 g de farine"), "200 g de farine");
+    }
 }

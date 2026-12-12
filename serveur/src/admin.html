@@ -16,6 +16,10 @@ input{padding:7px;border:1px solid #e3dfd5;border-radius:8px;width:320px}.aide{c
 .ligne i{display:block;height:10px;background:#a8cf9f;border-radius:5px}.ligne b{font-weight:600;min-width:2.5em;text-align:right}
 .fiche{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px 10px;margin:8px 0}.fiche label{font-size:.8rem;color:#6b6b6b}
 .fiche input,.fiche select{width:100%;padding:6px;border:1px solid #e3dfd5;border-radius:8px;box-sizing:border-box}
+.edition label{display:block;font-size:.8rem;color:#6b6b6b;margin-top:8px}.edition input,.edition select,.edition textarea{width:100%;padding:6px;border:1px solid #e3dfd5;border-radius:8px;box-sizing:border-box;font:inherit}
+.edition textarea{min-height:160px}.ligne-ing{display:flex;gap:6px;margin:4px 0}.ligne-ing select{flex:1}.ligne-ing input{width:90px}
+.mois{display:flex;flex-wrap:wrap;gap:4px 10px}.mois label{display:inline;margin:0;color:#2b2b2b}.mois input{width:auto}
+.msg{border-left:4px solid #3f7d3a}.msg.lu{opacity:.65;border-left-color:#ccc}.msg pre{white-space:pre-wrap;font:inherit;margin:8px 0}
 .badge{font-size:.75rem;padding:2px 7px;border-radius:6px;background:#fff3e0;color:#d9822b}.badge.ok{background:#e7f2e4;color:#3f7d3a}
 </style></head><body>
 <h1>🧺 Panki Popote — administration</h1>
@@ -30,8 +34,10 @@ input{padding:7px;border:1px solid #e3dfd5;border-radius:8px;width:320px}.aide{c
   <button class="gris" id="deconnexion">Se déconnecter</button>
   </div>
 </div>
+<div id="messages"></div>
 <div id="stats"></div>
 <div id="ingredients-proposes"></div>
 <div id="liste"></div>
 <script src="/data.js"></script>
+<script src="/recettes_carnet.js"></script>
 <script src="/admin.js"></script></body></html>

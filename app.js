@@ -376,7 +376,7 @@ function rendreSemaine() {
     <button class="btn secondaire" data-onglet-lien="courses">🛒 Liste de courses</button></div>
   </div><div id="jours">${htmlJours(c)}</div>
   ${(state.reglages.semainesGenerees || 0) >= 3 && !state.reglages.banniereFermee ? banniereFete(true) : ""}
-  <p class="lien-soutien"><button class="lien" data-onglet-lien="projet">♥ Panki Popote est gratuit grâce aux dons · Soutenir</button></p>`;
+  <p class="lien-soutien"><button class="lien" data-onglet-lien="projet">♥ Panki Popote est gratuit grâce aux dons · Soutenir</button> · <button class="lien" data-action="aller-idees">💬 Une idée ? Un souci ?</button></p>`;
   el.innerHTML = html;
 }
 
@@ -1167,6 +1167,8 @@ document.addEventListener("click", e => {
   else if (d.action === "enregistrer-ingredients") enregistrerIngredients();
   else if (d.supprimerIng) supprimerIngredient(d.supprimerIng);
   else if (d.proposerIng) proposerIngredients([d.proposerIng]);
+  else if (d.action === "envoyer-message") envoyerMessage();
+  else if (d.action === "aller-idees") { changerOnglet("projet"); setTimeout(() => { const b = $("#boite-idees"); if (b) { b.scrollIntoView({ behavior: "smooth" }); $("#msg-texte").focus(); } }, 100); }
   else if (d.filtreIng) { state.filtreThemeIng = d.filtreIng; rendreIngredients(); }
   else if (d.action === "ligne-ingr") { $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr()); ouvrirChoix($("#f-ingr .f-ligne:last-child")); }
   else if (d.action === "choisir-ing") ouvrirChoix(t.closest(".f-ligne"));
@@ -1295,6 +1297,7 @@ function rendreProjet() {
     ? plateformes.map(([k, n, a]) => `<a class="btn" href="${esc(D[k])}" target="_blank" rel="noopener">♥ ${n}</a><p class="aide">${a}</p>`).join("")
     : `<p class="aide"><em>La page de dons arrive bientôt.</em></p>`;
   const couts = ((typeof PROJET !== "undefined" && PROJET.couts) || []).map(([n, v]) => `<tr><td>${esc(n)}</td><td>${esc(v)}</td></tr>`).join("");
+  const brouillon = $("#msg-texte") ? { g: $("#msg-genre").value, t: $("#msg-texte").value, c: $("#msg-contact").value } : null;
   $("#projet").innerHTML = `
   <div class="carte projet-intro">
     <h2>Panki Popote, c'est quoi ?</h2>
@@ -1328,8 +1331,29 @@ function rendreProjet() {
     </ul>
     ${PROJET && PROJET.contact ? `<p>Contact : <a href="mailto:${esc(PROJET.contact)}">${esc(PROJET.contact)}</a></p>` : ""}
   </div>
+  ${state.serveur ? `<div class="carte" id="boite-idees"><h2>💬 Une idée, un avis, un souci ?</h2>
+    <p class="aide">Écris-nous ici : chaque message est lu. Tu peux rester anonyme.</p>
+    <label>C'est plutôt…</label><select id="msg-genre"><option value="idee">💡 Une idée</option><option value="avis">⭐ Un avis</option><option value="probleme">🐞 Un problème</option><option value="autre">💬 Autre chose</option></select>
+    <label>Ton message</label><textarea id="msg-texte" maxlength="3000" placeholder="Ce qui te plaît, ce qui manque, ce qui ne marche pas…"></textarea>
+    <label>Ton e-mail (facultatif, seulement si tu veux une réponse)</label><input type="text" id="msg-contact" maxlength="120" inputmode="email" placeholder="ex. prenom@exemple.fr">
+    <p class="aide">Ton e-mail n'est utilisé que pour te répondre, et il est effacé avec le message.</p>
+    <div class="btns"><button class="btn" data-action="envoyer-message">Envoyer</button></div></div>` : ""}
   <div class="carte"><h2>Sources et licences</h2>
     <p class="aide">Prix : ${LIEN_OP} / ${LIEN_OFF} (licence ODbL) · Géolocalisation : <a href="https://geoservices.ign.fr/" target="_blank" rel="noopener">IGN</a> / <a href="https://adresse.data.gouv.fr" target="_blank" rel="noopener">Base Adresse Nationale</a> · Code : licence AGPL v3 · Recettes : CC BY-SA 4.0</p></div>`;
+  if (brouillon && $("#msg-texte")) { $("#msg-genre").value = brouillon.g; $("#msg-texte").value = brouillon.t; $("#msg-contact").value = brouillon.c; }
+}
+
+async function envoyerMessage() {
+  const texte = $("#msg-texte").value.trim();
+  if (texte.length < 3) { toast("Écris d'abord ton message 🙂"); return; }
+  const bouton = document.querySelector('[data-action="envoyer-message"]'); bouton.disabled = true;
+  try {
+    await apiServeur("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ genre: $("#msg-genre").value, texte, contact: $("#msg-contact").value.trim() }) });
+    $("#msg-texte").value = ""; $("#msg-contact").value = "";
+    toast("Merci, ton message est bien arrivé 💚");
+  } catch (e) { toast("Envoi impossible : " + e.message); }
+  bouton.disabled = false;
 }
 
 function rendreTout() { rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }

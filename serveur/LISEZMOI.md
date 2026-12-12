@@ -45,6 +45,7 @@ Sur /admin : valider, refuser ou supprimer les recettes, relancer la mise à jou
 - `POST /api/recettes` : partager une recette (mise en attente)
 - `GET /api/prix?lat=49.43&lon=2.08&rayon=25&cp=60000` : prix médians autour d'un point ; à défaut de 3 relevés, la région (déduite du code postal), puis la France. `?region=hdf` ou sans paramètre fonctionnent aussi
 - `POST /api/ingredients` : proposer des ingrédients maison (mis en attente, validés depuis l'administration ; ils deviennent alors des références pour tous)
+- `POST /api/messages` : boîte à suggestions (idée, avis, problème ; e-mail facultatif)
 - `GET /api/releves?ingredient=carottes&...` : relevés magasin par magasin pour la même zone
 - `GET /api/regions` : liste des régions
 - `GET /api/admin/stats` : statistiques des 30 derniers jours

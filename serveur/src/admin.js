@@ -11,12 +11,14 @@ async function charger(){
     $("#etat").textContent="Prix Open Prices mis à jour le : "+(d.prix_date||"jamais");
     afficherVersion(d);
     $("#outils").hidden=false;
+    recettesAdmin=new Map(d.recettes.map(r=>[r.id,r]));
     const att=d.recettes.filter(r=>r.statut==="attente"),val=d.recettes.filter(r=>r.statut==="validee");
     $("#liste").innerHTML=`<h2>À valider (${att.length})</h2>`+(att.map(carte).join("")||'<p class="aide">Rien en attente.</p>')
       +`<h2>Validées (${val.length})</h2>`+val.map(carte).join("");
     chargerStats();
     chargerIngredients();
-  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#outils").hidden=true;}
+    chargerMessages();
+  }catch(e){$("#etat").textContent="Erreur : "+e.message;$("#liste").innerHTML="";$("#stats").innerHTML="";$("#ingredients-proposes").innerHTML="";$("#messages").innerHTML="";$("#outils").hidden=true;}
 }
 // ---- statistiques anonymes (compteurs, sans IP ni cookie)
 const NOMS={region:"Régions choisies",departement:"Départements",provenance:"Arrivés depuis",appareil:"Appareils"};
@@ -46,10 +48,85 @@ function carte(x){
   <p class="aide">Ingrédients : ${(r.ingr||[]).map(([i,q])=>esc(i)+" "+q).join(", ")}</p>
   ${ings.length?`<p class="aide">Nouveaux ingrédients : ${ings.map(i=>`${esc(i.nom)} (${esc(i.unite)}, ${i.conv} € / bio ${i.bio} €)`).join(", ")}</p>`:""}
   <ol>${(r.etapes||[]).map(e=>"<li>"+esc(e)+"</li>").join("")}</ol>
+  <button class="gris" data-editer="${x.id}">✏️ Modifier</button>
   ${x.statut==="attente"?`<button data-id="${x.id}" data-act="valider">Valider</button><button class="non" data-id="${x.id}" data-act="refuser">Refuser</button>`
    :`<button class="non" data-id="${x.id}" data-act="supprimer">Supprimer</button>`}</div>`;
 }
 async function act(id,a){try{await api(`/api/admin/recettes/${id}/${a}`,"POST");charger();}catch(e){alert(e.message);}}
+// ---- modifier une recette reçue (en attente ou déjà publiée)
+let recettesAdmin=new Map(),refsServeur=[];
+const CATS=[["plat","Plat du quotidien"],["occasion","Plat d'occasion"],["entree","Entrée"],["pain","Pain, pâte"],["dessert","Dessert"],["sauce","Sauce"],["base","Base"]];
+const MOIS=["janv","févr","mars","avr","mai","juin","juil","août","sept","oct","nov","déc"];
+function catalogue(nouveaux){
+  const m=new Map();
+  for(const i of [...(typeof INGREDIENTS!=="undefined"?INGREDIENTS:[]),...refsServeur,...(nouveaux||[])])m.set(i.id,i);
+  return [...m.values()].sort((a,b)=>a.nom.localeCompare(b.nom));
+}
+function ligneEdition(cat,id,q){
+  return `<div class="ligne-ing"><select>${cat.map(i=>`<option value="${esc(i.id)}" ${i.id===id?"selected":""}>${esc(i.nom)} (${esc(i.unite)})</option>`).join("")}${cat.some(i=>i.id===id)?"":`<option value="${esc(id)}" selected>${esc(id)} (inconnu)</option>`}</select>
+    <input type="text" inputmode="decimal" value="${esc(q)}" placeholder="quantité"><button class="non" data-ret-ligne>✕</button></div>`;
+}
+function editerRecette(id){
+  const x=recettesAdmin.get(id);if(!x)return;
+  const r=x.donnees.recette||{},nouv=x.donnees.ingredients||[],cat=catalogue(nouv),mois=r.mois||[];
+  const carte=document.querySelector(`[data-editer="${id}"]`).closest(".carte");
+  carte.classList.add("edition");carte.dataset.edition=id;
+  carte.innerHTML=`<strong>Modifier « ${esc(r.nom)} »</strong> <span class="aide">(${x.statut==="validee"?"déjà publiée : les changements s'appliqueront pour tous":"en attente"})</span>
+    <label>Nom<input data-e="nom" value="${esc(r.nom)}"></label>
+    <div class="fiche"><label>Personnes<input data-e="portions" type="number" min="1" value="${esc(r.portions)}"></label>
+    <label>Temps (min)<input data-e="temps" type="number" min="0" value="${esc(r.temps)}"></label>
+    <label>Type<select data-e="categorie">${opt(CATS,r.categorie||"plat")}</select></label></div>
+    <label>Saison</label><div class="mois">${MOIS.map((m,k)=>`<label><input type="checkbox" data-mois="${k+1}" ${mois.includes(k+1)?"checked":""}>${m}</label>`).join("")}</div>
+    <label>Ingrédients (quantité dans l'unité indiquée : kg, L ou pièce — 0,3 = 300 g)</label>
+    <div class="lignes">${(r.ingr||[]).map(([i,q])=>ligneEdition(cat,i,q)).join("")}</div>
+    <button class="gris" data-plus-ligne>+ ligne</button>
+    ${nouv.length?`<label>Nouveaux ingrédients apportés par cette recette</label>${nouv.map(i=>`<div class="fiche nouv" data-nid="${esc(i.id)}">
+      <label>Nom<input data-n="nom" value="${esc(i.nom)}"></label><label>Unité<select data-n="unite">${opt([["kg","kg"],["L","L"],["pièce","pièce"]],i.unite)}</select></label>
+      <label>Conv. (€)<input data-n="conv" value="${esc(i.conv)}"></label><label>Bio (€)<input data-n="bio" value="${esc(i.bio)}"></label>
+      <label>Type<select data-n="type">${opt(TYPES,i.type)}</select></label></div>`).join("")}`:""}
+    <label>Étapes (une par ligne, sans numéro : l'appli numérote toute seule)</label>
+    <textarea data-e="etapes">${esc((r.etapes||[]).join("\n"))}</textarea>
+    <p><button data-enreg="${id}">Enregistrer</button><button class="gris" data-annuler-edition>Annuler</button></p>`;
+}
+async function enregistrerEdition(id){
+  const carte=document.querySelector(`[data-edition="${id}"]`),x=recettesAdmin.get(id),r0=x.donnees.recette||{};
+  const v=k=>carte.querySelector(`[data-e="${k}"]`).value;
+  const nombre=t=>parseFloat(String(t).replace(",","."));
+  const recette={...r0,nom:v("nom").trim(),portions:nombre(v("portions")),temps:nombre(v("temps"))||0,categorie:v("categorie"),
+    mois:[...carte.querySelectorAll("[data-mois]:checked")].map(c=>+c.dataset.mois),
+    ingr:[...carte.querySelectorAll(".ligne-ing")].map(l=>[l.querySelector("select").value,nombre(l.querySelector("input").value)]).filter(([i,q])=>i&&q>0),
+    etapes:v("etapes").split("\n").map(t=>t.trim()).filter(Boolean)};
+  const ingredients=(x.donnees.ingredients||[]).map(i=>{const f=carte.querySelector(`.nouv[data-nid="${CSS.escape(i.id)}"]`);if(!f)return i;
+    const n=k=>f.querySelector(`[data-n="${k}"]`).value;return {...i,nom:n("nom").trim(),unite:n("unite"),conv:nombre(n("conv")),bio:nombre(n("bio")),type:n("type")};});
+  try{await api(`/api/admin/recettes/${id}/modifier`,"POST",{recette,ingredients});charger();}catch(e){alert("Impossible d'enregistrer : "+e.message);}
+}
+document.getElementById("liste").addEventListener("click",e=>{
+  const ed=e.target.closest("[data-editer]");if(ed){editerRecette(+ed.dataset.editer);return;}
+  const en=e.target.closest("[data-enreg]");if(en){enregistrerEdition(+en.dataset.enreg);return;}
+  if(e.target.closest("[data-annuler-edition]")){charger();return;}
+  if(e.target.closest("[data-ret-ligne]")){e.target.closest(".ligne-ing").remove();return;}
+  const pl=e.target.closest("[data-plus-ligne]");
+  if(pl){const carte=pl.closest(".carte"),x=recettesAdmin.get(+carte.dataset.edition);carte.querySelector(".lignes").insertAdjacentHTML("beforeend",ligneEdition(catalogue(x.donnees.ingredients),"",""));}
+},true);
+
+// ---- boîte à suggestions
+const GENRES={idee:"💡 Idée",avis:"⭐ Avis",probleme:"🐞 Problème",autre:"💬 Autre"};
+async function chargerMessages(){
+  try{
+    const d=await api("/api/admin/messages"),nonlus=d.messages.filter(m=>!m.lu).length;
+    $("#messages").innerHTML=`<h2>💬 Messages ${nonlus?`<span class="badge">${nonlus} nouveau${nonlus>1?"x":""}</span>`:""}</h2>`+
+      (d.messages.map(m=>`<div class="carte msg ${m.lu?"lu":""}"><strong>${GENRES[m.genre]||esc(m.genre)}</strong> <span class="aide">· ${esc(m.date)}${m.contact?` · contact : <a href="mailto:${esc(m.contact)}">${esc(m.contact)}</a>`:" · anonyme"}</span>
+        <pre>${esc(m.texte)}</pre>
+        <button class="gris" data-msg="${m.id}" data-msg-act="${m.lu?"nonlu":"lu"}">${m.lu?"Marquer non lu":"Marquer comme lu"}</button><button class="non" data-msg="${m.id}" data-msg-act="supprimer">Supprimer</button></div>`).join("")
+      ||'<p class="aide">Aucun message pour l\'instant.</p>');
+  }catch(e){$("#messages").innerHTML='<p class="aide">Messages indisponibles : '+esc(e.message)+'</p>';}
+}
+document.getElementById("messages").addEventListener("click",async e=>{
+  const b=e.target.closest("[data-msg]");if(!b)return;
+  if(b.dataset.msgAct==="supprimer"&&!confirm("Supprimer ce message ?"))return;
+  try{await api(`/api/admin/messages/${b.dataset.msg}/${b.dataset.msgAct}`,"POST");chargerMessages();}catch(err){alert(err.message);}
+});
+
 // ---- ingrédients proposés par les utilisateurs -> références pour tous
 const TYPES=[["vegetal","Végétal"],["oeuf","Œuf"],["laitier","Laitier"],["poisson","Poisson"],["viande","Viande (hors porc)"],["porc","Porc"]];
 const opt=(liste,val)=>liste.map(([k,n])=>`<option value="${esc(k)}" ${k===val?"selected":""}>${esc(n)}</option>`).join("");
@@ -75,6 +152,7 @@ function ficheProposee(x){
 async function chargerIngredients(){
   try{
     const d=await api("/api/admin/ingredients");
+    refsServeur=d.references||[];
     $("#ingredients-proposes").innerHTML=`<h2>Ingrédients proposés (${d.attente.length})</h2>`
       +(d.attente.map(ficheProposee).join("")||'<p class="aide">Aucune proposition en attente.</p>')
       +`<details class="carte"><summary><strong>Références de la communauté (${d.references.length})</strong></summary>
