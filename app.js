@@ -1280,7 +1280,7 @@ function banniereFete(fermable) {
   const suivre = liensReseaux();
   return `<div class="banniere-fete">
     ${fermable ? `<button class="fermer-banniere" data-action="fermer-banniere" aria-label="Fermer">✕</button>` : ""}
-    <div class="confettis">${dessin("calin")}</div>
+    <div class="confettis anime">${dessin("calin")}</div>
     <h2>Panki Popote te plaît ? Dis-le !</h2>
     <p>Un petit mot sur tes réseaux, c'est le meilleur coup de pouce : ça fait connaître l'appli, et ça ne coûte rien.</p>
     <div class="reseaux">

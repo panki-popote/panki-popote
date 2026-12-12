@@ -73,14 +73,17 @@ def coeur(cx, cy, s=1.0, couleur=TOMATE):
     return f'<path transform="translate({cx} {cy}) scale({s})" d="M0 10 C-14 0 -18 -8 -12 -14 C-7 -19 -2 -16 0 -11 C2 -16 7 -19 12 -14 C18 -8 14 0 0 10 Z" fill="{couleur}"/>'
 
 def calin():
-    g=trex(0,26,0.85)
-    g+=brocoli(94,84,0.54)
-    # petits bras du T-rex autour du brocoli (par-dessus)
-    g+=f'<path d="M100 146 q14 -6 26 0" stroke="{VERT}" stroke-width="6" fill="none" stroke-linecap="round"/>'
-    g+=f'<path d="M98 158 q14 -2 24 6" stroke="{VERT}" stroke-width="6" fill="none" stroke-linecap="round"/>'
+    # chaque acteur dans son groupe : l'appli les anime (le brocoli arrive en sautillant, saute dans les bras,
+    # les bras se referment, les cœurs s'allument)
+    g='<g class="c-dino">'+trex(0,26,0.85)+'</g>'
+    g+='<g class="c-broco">'+brocoli(94,84,0.54)
     # bras du brocoli vers le T-rex
-    g+=f'<path d="M136 160 q-8 6 -16 4" stroke="{VERT3}" stroke-width="5" fill="none" stroke-linecap="round"/>'
-    g+=coeur(160,40,1.2)+coeur(182,64,0.7,ROSE)
+    g+=f'<path d="M136 160 q-8 6 -16 4" stroke="{VERT3}" stroke-width="5" fill="none" stroke-linecap="round"/></g>'
+    # petits bras du T-rex autour du brocoli (par-dessus)
+    g+='<g class="c-bras">'
+    g+=f'<path d="M100 146 q14 -6 26 0" stroke="{VERT}" stroke-width="6" fill="none" stroke-linecap="round"/>'
+    g+=f'<path d="M98 158 q14 -2 24 6" stroke="{VERT}" stroke-width="6" fill="none" stroke-linecap="round"/></g>'
+    g+='<g class="c-coeur1">'+coeur(160,40,1.2)+'</g><g class="c-coeur2">'+coeur(182,64,0.7,ROSE)+'</g>'
     return g
 
 def panier(x,y,s=1.0):
