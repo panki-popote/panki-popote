@@ -493,9 +493,7 @@ const dureeTexte = m => m >= 120 ? `${Math.floor(m / 60)} h${m % 60 ? " " + (m %
 // ---------- Formulaire recette (ajout / modification) ----------
 function formulaireRecette(id) {
   const r = id ? state.mesRecettes.find(x => x.id === id) : null;
-  // la liste est relue à chaque appel : un ingrédient créé pendant la saisie y apparaît aussitôt
-  const options = sel => `<option value="">— choisir —</option>` + [...ingredients().values()].sort((a, b) => a.nom.localeCompare(b.nom)).map(i => `<option value="${esc(i.id)}" ${i.id === sel ? "selected" : ""}>${esc(i.nom)} (${i.unite})</option>`).join("") + `<option value="__nouveau">➕ Nouvel ingrédient…</option>`;
-  const lignes = (r ? r.ingr : [["", ""], ["", ""], ["", ""]]).map(([iid, q]) => ligneIngr(options(iid), q)).join("");
+  const lignes = (r ? r.ingr : [["", ""], ["", ""], ["", ""]]).map(([iid, q]) => ligneIngr(iid, q)).join("");
   const moisSel = r ? r.mois : TOUTE_ANNEE;
   ouvrirModale(`<h2>${r ? "Modifier" : "Ajouter"} une recette</h2>
     <label>Nom de la recette</label><input type="text" id="f-nom" value="${esc(r ? r.nom : "")}">
@@ -505,21 +503,101 @@ function formulaireRecette(id) {
     <p class="aide">Végétarien, vegan, sans porc : c'est calculé tout seul à partir des ingrédients. Seuls les plats du quotidien entrent dans les menus.</p>
     <label>Saison (mois où la recette est proposée)</label>
     <div class="mois-grille">${MOIS_COURTS.map((m, k) => `<label><input type="checkbox" class="f-mois" value="${k + 1}" ${moisSel.includes(k + 1) ? "checked" : ""}>${m}</label>`).join("")}</div>
-    <label>Ingrédients (quantité dans l'unité indiquée : kg, L ou pièces — ex. 0,3 pour 300 g)</label>
+    <label>Ingrédients</label>
+    <p class="aide">Touche « Choisir » pour parcourir par thème, puis indique la quantité dans l'unité affichée (ex. 0,3 kg pour 300 g).</p>
     <div id="f-ingr">${lignes}</div>
     <button class="btn secondaire petit" data-action="ligne-ingr">+ ligne</button>
     <label>Étapes (une par ligne)</label><textarea id="f-etapes">${esc(r ? (r.etapes || []).join("\n") : "")}</textarea>
     <div class="btns"><button class="btn" data-enregistrer-recette="${esc(r ? r.id : "")}">Enregistrer</button></div>`);
-  formulaireRecette.options = options;
 }
-function ligneIngr(opts, q = "") {
-  return `<div class="rangee f-ligne" style="margin-bottom:6px"><select class="f-ing">${opts}</select><input type="number" class="f-qte" step="0.01" min="0" placeholder="quantité" value="${esc(q)}" style="max-width:110px"></div>`;
+function ligneIngr(id = "", q = "") {
+  const i = id ? ingredients().get(id) : null;
+  return `<div class="f-ligne"><input type="hidden" class="f-ing" value="${esc(i ? id : "")}">
+    <button type="button" class="f-choisir ${i ? "" : "vide"}" data-action="choisir-ing">${i ? esc(i.nom) : "Choisir un ingrédient…"}</button>
+    <input type="text" inputmode="decimal" class="f-qte" placeholder="qté" value="${esc(q)}">
+    <span class="f-unite">${i ? esc(i.unite) : ""}</span>
+    <button type="button" class="icone" title="Retirer la ligne" data-action="retirer-ligne">✕</button></div>`;
+}
+function remplirLigne(ligne, id) {
+  const i = ingredients().get(id); if (!i) return;
+  ligne.querySelector(".f-ing").value = id;
+  const b = ligne.querySelector(".f-choisir"); b.textContent = i.nom; b.classList.remove("vide");
+  ligne.querySelector(".f-unite").textContent = i.unite;
+}
+
+// ---------- Sélecteur d'ingrédients : thème > forme > ingrédient, avec recherche ----------
+function classementDe(i) {
+  if (CLASSEMENT[i.id]) return CLASSEMENT[i.id];
+  if (i.type === "poisson") return ["poissons", "Autres"];
+  if (i.type === "porc") return ["viandes", "Porc et charcuterie"];
+  if (i.type === "viande") return ["viandes", "Autres"];
+  if (i.type === "oeuf") return ["laitiers", "Œufs"];
+  if (i.type === "laitier") return ["laitiers", "Autres"];
+  if (i.rayon === "Fruits et légumes") return ["legumes", "Frais"];
+  if (i.rayon === "Surgelés") return ["legumes", "Surgelés"];
+  if (i.rayon === "Boulangerie") return ["pains", "Pains"];
+  return ["autres", "Tous"];
+}
+let choix = null; // { ligne, theme, forme, q }
+function ouvrirChoix(ligne) {
+  choix = { ligne, theme: null, forme: null, q: "" };
+  let el = $("#choix-ing");
+  if (!el) { document.body.insertAdjacentHTML("beforeend", `<div id="choix-ing" class="choix-ing" role="dialog" aria-label="Choisir un ingrédient"></div>`); el = $("#choix-ing"); }
+  el.classList.remove("cache");
+  el.innerHTML = `<div class="choix-tete"><strong>Choisir un ingrédient</strong><button type="button" class="icone" data-action="choix-fermer" title="Fermer">✕</button></div>
+    <input type="text" id="choix-recherche" placeholder="🔎 Rechercher (ex. tomate, riz…)" autocomplete="off">
+    <div id="choix-corps"></div>`;
+  const r = $("#choix-recherche");
+  r.oninput = () => { choix.q = r.value; rendreChoix(); };
+  r.onkeydown = e => { if (e.key === "Enter") { const t = $("#choix-corps [data-ci-ing]"); if (t) choisirIng(t.dataset.ciIng); } };
+  rendreChoix();
+  if (matchMedia("(min-width: 700px)").matches) r.focus();
+}
+function fermerChoix() { const el = $("#choix-ing"); if (el) el.classList.add("cache"); choix = null; }
+function tuileIng(i) {
+  return `<button type="button" class="tuile ing" data-ci-ing="${esc(i.id)}">${esc(i.nom)}<small>${esc(i.unite)}${i.perso ? " · maison" : ""}</small></button>`;
+}
+function rendreChoix() {
+  if (!choix) return;
+  const tous = [...ingredients().values()];
+  const corps = $("#choix-corps");
+  const q = cleNom(choix.q);
+  const creer = `<button type="button" class="btn secondaire petit choix-creer" data-action="choix-creer">➕ Créer ${choix.q.trim() ? `« ${esc(choix.q.trim())} »` : "un nouvel ingrédient"}</button>`;
+  if (q) {
+    const res = tous.filter(i => cleNom(i.nom).includes(q)).sort((a, b) => cleNom(a.nom).indexOf(q) - cleNom(b.nom).indexOf(q) || a.nom.localeCompare(b.nom));
+    corps.innerHTML = `<p class="aide">${res.length} résultat${res.length > 1 ? "s" : ""}</p><div class="tuiles">${res.map(tuileIng).join("")}</div>${creer}`;
+    return;
+  }
+  const th = choix.theme === "__mes" ? ["__mes", "Mes ingrédients", "⭐", ["Tous"]] : THEMES.find(t => t[0] === choix.theme);
+  const dans = !th ? [] : th[0] === "__mes" ? tous.filter(i => i.perso) : tous.filter(i => classementDe(i)[0] === th[0]);
+  const formes = !th || th[0] === "__mes" ? [] : th[3].filter(f => dans.some(i => classementDe(i)[1] === f));
+  // fil d'Ariane
+  let fil = `<button type="button" class="fil-lien" data-ci-retour="racine">Tous</button>`;
+  if (th) fil += ` › ${formes.length > 1 && choix.forme ? `<button type="button" class="fil-lien" data-ci-retour="theme">${th[2]} ${esc(th[1])}</button> › ${esc(choix.forme)}` : `${th[2]} ${esc(th[1])}`}`;
+  let html = `<div class="fil">${fil}</div>`;
+  if (!th) {
+    const mes = tous.filter(i => i.perso);
+    html += `<div class="tuiles themes">${mes.length ? `<button type="button" class="tuile theme" data-ci-theme="__mes"><span>⭐</span>Mes ingrédients<small>${mes.length}</small></button>` : ""}
+      ${THEMES.map(([k, n, e]) => { const nb = tous.filter(i => classementDe(i)[0] === k).length; return nb ? `<button type="button" class="tuile theme" data-ci-theme="${k}"><span>${e}</span>${esc(n)}<small>${nb}</small></button>` : ""; }).join("")}</div>`;
+  } else if (formes.length > 1 && !choix.forme) {
+    html += `<div class="tuiles themes">${formes.map(f => `<button type="button" class="tuile theme" data-ci-forme="${esc(f)}">${esc(f)}<small>${dans.filter(i => classementDe(i)[1] === f).length}</small></button>`).join("")}</div>`;
+  } else {
+    const liste = dans.filter(i => formes.length <= 1 || classementDe(i)[1] === choix.forme).sort((a, b) => a.nom.localeCompare(b.nom));
+    html += `<div class="tuiles">${liste.map(tuileIng).join("")}</div>`;
+  }
+  corps.innerHTML = html + creer;
+}
+function choisirIng(id) {
+  const ligne = choix && choix.ligne; fermerChoix();
+  if (!ligne) return;
+  remplirLigne(ligne, id);
+  ligne.querySelector(".f-qte").focus();
 }
 function enregistrerRecette(ancienId) {
   const nom = $("#f-nom").value.trim();
   if (!nom) { toast("Donne un nom à la recette."); return; }
   const ingr = [...document.querySelectorAll(".f-ligne")].map(l => [l.querySelector(".f-ing").value, parseFloat(String(l.querySelector(".f-qte").value).replace(",", "."))])
-    .filter(([id, q]) => id && id !== "__nouveau" && q > 0);
+    .filter(([id, q]) => id && q > 0);
   if (!ingr.length) { toast("Ajoute au moins un ingrédient avec sa quantité."); return; }
   const mois = [...document.querySelectorAll(".f-mois:checked")].map(c => +c.value);
   let id = ancienId;
@@ -592,13 +670,13 @@ function creerIngredient(v) {
 }
 
 // Dans le formulaire de recette : petite fiche qui s'ouvre sous la ligne
-function nouvelIngredient(selectCible) {
-  const ligne = selectCible.closest(".f-ligne");
+function nouvelIngredient(ligne, nom = "") {
   if (ligne.nextElementSibling && ligne.nextElementSibling.classList.contains("f-nouvel")) return;
-  ligne.insertAdjacentHTML("afterend", `<div class="f-nouvel carte-interne"><strong>Nouvel ingrédient</strong>${ficheIngredient()}
+  ligne.insertAdjacentHTML("afterend", `<div class="f-nouvel carte-interne"><strong>Nouvel ingrédient</strong>${ficheIngredient({ nom })}
     <div class="btns"><button class="btn petit" data-action="creer-ing-recette">Créer l'ingrédient</button>
     <button class="btn secondaire petit" data-action="annuler-ing-recette">Annuler</button></div></div>`);
-  ligne.nextElementSibling.querySelector(".fi-nom").focus();
+  const champ = ligne.nextElementSibling.querySelector(".fi-nom");
+  champ.focus(); if (nom) devinerFiche(champ);
 }
 function validerIngRecette(bouton) {
   const panneau = bouton.closest(".f-nouvel"), ligne = panneau.previousElementSibling;
@@ -606,16 +684,14 @@ function validerIngRecette(bouton) {
   if (!v || typeof v === "string") { toast(v || "Donne au moins un nom et un prix."); return; }
   const r = creerIngredient(v);
   sauver();
-  document.querySelectorAll(".f-ing").forEach(s => { const val = s === ligne.querySelector(".f-ing") ? r.id : (s.value === "__nouveau" ? "" : s.value); s.innerHTML = formulaireRecette.options(val); });
+  remplirLigne(ligne, r.id);
   panneau.remove();
   ligne.querySelector(".f-qte").focus();
   rendreIngredients();
   toast(r.existait ? `« ${r.nom} » existait déjà : il est sélectionné.` : `« ${r.nom} » ajouté à tes ingrédients ✔`);
 }
 function annulerIngRecette(bouton) {
-  const panneau = bouton.closest(".f-nouvel"), sel = panneau.previousElementSibling.querySelector(".f-ing");
-  if (sel.value === "__nouveau") sel.value = "";
-  panneau.remove();
+  bouton.closest(".f-nouvel").remove();
 }
 
 // Ajout groupé depuis l'onglet Ingrédients
@@ -965,7 +1041,7 @@ async function partager(id) {
 
 // ---------- Modale ----------
 function ouvrirModale(html) { $("#modale-contenu").innerHTML = html; $("#modale").classList.remove("cache"); }
-function fermerModale() { $("#modale").classList.add("cache"); }
+function fermerModale() { $("#modale").classList.add("cache"); fermerChoix(); }
 
 // ---------- Événements ----------
 // ---------- Mascottes : un personnage par onglet ----------
@@ -1019,7 +1095,15 @@ document.addEventListener("click", e => {
   else if (d.action === "fiche-plus") { $("#fiches").insertAdjacentHTML("beforeend", ficheIngredient()); $("#fiches .fiche-ing:last-child .fi-nom").focus(); }
   else if (d.action === "enregistrer-ingredients") enregistrerIngredients();
   else if (d.supprimerIng) supprimerIngredient(d.supprimerIng);
-  else if (d.action === "ligne-ingr") $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr(formulaireRecette.options("")));
+  else if (d.action === "ligne-ingr") { $("#f-ingr").insertAdjacentHTML("beforeend", ligneIngr()); ouvrirChoix($("#f-ingr .f-ligne:last-child")); }
+  else if (d.action === "choisir-ing") ouvrirChoix(t.closest(".f-ligne"));
+  else if (d.action === "retirer-ligne") { const l = t.closest(".f-ligne"); if (l.nextElementSibling && l.nextElementSibling.classList.contains("f-nouvel")) l.nextElementSibling.remove(); l.remove(); }
+  else if (d.action === "choix-fermer") fermerChoix();
+  else if (d.action === "choix-creer") { const l = choix.ligne, n = choix.q.trim(); fermerChoix(); nouvelIngredient(l, n); }
+  else if (d.ciTheme) { choix.theme = d.ciTheme; choix.forme = null; rendreChoix(); }
+  else if (d.ciForme) { choix.forme = d.ciForme; rendreChoix(); }
+  else if (d.ciRetour) { if (d.ciRetour === "racine") choix.theme = null; choix.forme = null; rendreChoix(); }
+  else if (d.ciIng) choisirIng(d.ciIng);
   else if (d.action === "copier") { navigator.clipboard.writeText(texteListe()).then(() => toast("Liste copiée ✔"), () => toast("Copie impossible")); }
   else if (d.action === "exporter") exporter();
   else if (d.action === "openprices") majOpenPrices();
@@ -1036,6 +1120,7 @@ document.addEventListener("click", e => {
   else if (d.action === "reinitialiser") { if (confirm("Effacer tes recettes maison, tes prix et ton menu ?")) { localStorage.clear(); location.reload(); } }
 });
 
+document.addEventListener("keydown", e => { if (e.key === "Escape" && choix) { fermerChoix(); e.stopPropagation(); } });
 document.addEventListener("input", e => {
   if (e.target.classList.contains("fi-nom")) { devinerFiche(e.target); return; }
   const t = e.target, k = t.dataset.curseur;
@@ -1058,8 +1143,7 @@ document.addEventListener("change", e => {
 
   const t = e.target, d = t.dataset;
   if (t.classList.contains("fi-type") || t.classList.contains("fi-rayon")) { t.dataset.touche = "1"; return; }
-  if (t.classList.contains("f-ing") && t.value === "__nouveau") nouvelIngredient(t);
-  else if (d.achete) { t.checked ? state.achetes.add(d.achete) : state.achetes.delete(d.achete); sauver(); rendreCourses(); }
+  if (d.achete) { t.checked ? state.achetes.add(d.achete) : state.achetes.delete(d.achete); sauver(); rendreCourses(); }
   else if (d.prix) {
     const v = parseFloat(t.value); if (isNaN(v)) return;
     state.prix[d.prix] = Object.assign({}, state.prix[d.prix], { [d.type]: v, source: "toi" });

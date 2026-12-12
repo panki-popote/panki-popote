@@ -200,3 +200,26 @@ header h1 { display: flex; align-items: center; gap: 8px; }
 .carte-interne { border: 2px solid var(--vert); border-radius: 12px; padding: 10px; margin: 4px 0 10px; background: #f3f8f1; }
 tr.rayon th { background: #f4f1ea; color: var(--vert); font-size: .85rem; padding-top: 10px; }
 tr.surligne td { background: #fff4cc; transition: background 1s; }
+
+/* Lignes d'ingrédients du formulaire de recette */
+.f-ligne { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.f-choisir { flex: 1; text-align: left; padding: 9px 10px; border: 1px solid var(--bord); border-radius: 8px; background: #fff; font: inherit; cursor: pointer; color: var(--texte); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-choisir::after { content: " ›"; color: var(--gris); }
+.f-choisir.vide { color: var(--gris); border-style: dashed; }
+.f-ligne .f-qte { width: 68px; flex: 0 0 68px; }
+.f-unite { flex: 0 0 38px; font-size: .85rem; color: var(--gris); }
+
+/* Sélecteur d'ingrédients */
+.choix-ing { position: fixed; z-index: 30; left: 50%; top: 3vh; transform: translateX(-50%); width: min(96vw, 620px); height: 94vh; display: flex; flex-direction: column; gap: 8px; background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.choix-ing.cache { display: none; }
+.choix-tete { display: flex; justify-content: space-between; align-items: center; }
+#choix-corps { overflow-y: auto; flex: 1; padding-bottom: 6px; }
+.fil { font-size: .9rem; margin: 2px 0 8px; color: var(--gris); }
+.fil-lien { border: 0; background: none; color: var(--vert); font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+.tuiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.tuile { border: 1px solid var(--bord); background: #fcfbf8; border-radius: 10px; padding: 10px 8px; font: inherit; font-size: .92rem; cursor: pointer; text-align: center; color: var(--texte); display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.tuile:hover, .tuile:focus-visible { border-color: var(--vert); background: #f3f8f1; }
+.tuile span { font-size: 1.7rem; line-height: 1.2; }
+.tuile small { color: var(--gris); font-size: .75rem; }
+.tuile.theme { min-height: 92px; justify-content: center; font-weight: 600; }
+.choix-creer { margin-top: 12px; }

@@ -234,6 +234,57 @@ INGREDIENTS.push(
 );
 for (const i of INGREDIENTS) i.type = i.type || TYPES_INGREDIENTS[i.id] || "vegetal";
 
+// Classement des ingrédients pour le sélecteur : thème > forme > ingrédient
+const THEMES = [
+  ["legumes", "Légumes", "🥕", ["Frais", "Surgelés", "Conserve et purée"]],
+  ["fruits", "Fruits", "🍎", ["Frais"]],
+  ["aromates", "Herbes, ail et aromates", "🌿", ["Frais"]],
+  ["feculents", "Pâtes, riz et céréales", "🍝", ["Pâtes et nouilles", "Riz et grains", "Farines et semoules", "Flocons"]],
+  ["pains", "Pains et pâtes à tarte", "🥖", ["Pains", "Pâtes à tarte et brick"]],
+  ["legumineuses", "Légumineuses", "🫘", ["Sèches"]],
+  ["viandes", "Viandes", "🥩", ["Volaille", "Bœuf et agneau", "Porc et charcuterie", "Autres"]],
+  ["poissons", "Poissons et fruits de mer", "🐟", ["Frais", "Surgelés", "Conserve", "Autres"]],
+  ["laitiers", "Œufs et produits laitiers", "🧀", ["Œufs", "Lait et crème", "Beurre", "Fromages", "Yaourts", "Autres"]],
+  ["vegetal", "Alternatives végétales", "🌱", ["Tous"]],
+  ["condiments", "Huiles, sauces et condiments", "🫒", ["Huiles", "Sauces et purées", "Vinaigre et moutarde", "Bouillons"]],
+  ["sucre", "Sucré et fruits secs", "🍫", ["Sucre et miel", "Chocolat", "Fruits secs et oléagineux"]],
+  ["autres", "Autres", "📦", ["Tous"]],
+];
+const CLASSEMENT = {};
+for (const [theme, forme, ids] of [
+  ["legumes", "Frais", "pommes_de_terre carottes oignons poireaux courgettes tomates poivrons aubergines potiron chou epinards champignons brocoli haricots_verts salade concombre chou_fleur patate_douce betterave navets celeri_rave panais endives fenouil radis avocat"],
+  ["legumes", "Surgelés", "petits_pois"],
+  ["legumes", "Conserve et purée", "tomates_concassees concentre_tomate mais olives"],
+  ["fruits", "Frais", "pommes bananes oranges clementines poires kiwis fraises citron citron_vert"],
+  ["aromates", "Frais", "ail echalotes gingembre persil basilic coriandre menthe"],
+  ["feculents", "Pâtes et nouilles", "pates nouilles"],
+  ["feculents", "Riz et grains", "riz riz_gluant quinoa boulghour"],
+  ["feculents", "Farines et semoules", "farine farine_sarrasin semoule polenta"],
+  ["feculents", "Flocons", "flocons_avoine"],
+  ["pains", "Pains", "pain pain_mie tortillas"],
+  ["pains", "Pâtes à tarte et brick", "pate_feuilletee pate_brisee feuilles_brick"],
+  ["legumineuses", "Sèches", "lentilles_corail lentilles_vertes pois_chiches haricots_rouges pois_casses haricots_blancs"],
+  ["viandes", "Volaille", "poulet dinde"],
+  ["viandes", "Bœuf et agneau", "boeuf_hache boeuf_steak agneau merguez"],
+  ["viandes", "Porc et charcuterie", "porc jambon lardons saucisses chorizo"],
+  ["poissons", "Frais", "saumon cabillaud moules encornets"],
+  ["poissons", "Surgelés", "colin crevettes"],
+  ["poissons", "Conserve", "thon sardines anchois"],
+  ["laitiers", "Œufs", "oeufs"],
+  ["laitiers", "Lait et crème", "lait creme"],
+  ["laitiers", "Beurre", "beurre"],
+  ["laitiers", "Fromages", "fromage_rape feta mozzarella parmesan chevre comte ricotta morbier"],
+  ["laitiers", "Yaourts", "yaourt"],
+  ["vegetal", "Tous", "tofu boisson_vegetale lait_coco"],
+  ["condiments", "Huiles", "huile_olive huile_tournesol"],
+  ["condiments", "Sauces et purées", "sauce_soja tahini beurre_cacahuete"],
+  ["condiments", "Vinaigre et moutarde", "vinaigre moutarde"],
+  ["condiments", "Bouillons", "bouillon"],
+  ["sucre", "Sucre et miel", "sucre miel"],
+  ["sucre", "Chocolat", "chocolat_noir"],
+  ["sucre", "Fruits secs et oléagineux", "noix amandes raisins_secs"],
+]) for (const id of ids.split(" ")) CLASSEMENT[id] = [theme, forme];
+
 // Correspondance ingrédient -> catégories "produits bruts" d'Open Prices (prices.openfoodfacts.org)
 // Seuls les produits vendus au poids ou à la pièce sans code-barres sont concernés.
 const OPEN_PRICES_CATEGORIES = {
