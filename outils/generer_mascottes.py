@@ -6,6 +6,9 @@ Les icônes PNG demandent Playwright (pip install playwright && playwright insta
 import json, pathlib
 RACINE = pathlib.Path(__file__).resolve().parent.parent
 
+DOSSIER_DINO = pathlib.Path(__file__).with_name("dino")
+DINO_TETE = (DOSSIER_DINO / "tete.svgfrag").read_text(encoding="utf-8")
+DINO_CORPS = (DOSSIER_DINO / "corps.svgfrag").read_text(encoding="utf-8")
 VERT="#3f7d3a"; VERT2="#5fa052"; VERT3="#8cc56b"; CREME="#fbf6ec"; ENCRE="#23331f"; TOMATE="#e4572e"; ROSE="#f6a3a8"; BOIS="#b07a45"
 
 def visage(cx, cy, s=1.0):
@@ -29,24 +32,11 @@ def brocoli(x=0, y=0, s=1.0, face=True):
 
 def trex(x=0,y=0,s=1.0, toque=False, cuillere=False, tient_brocoli=False):
     g=f'<g transform="translate({x} {y}) scale({s})">'
-    # queue
-    g+=f'<path d="M62 150 Q22 156 12 186 Q40 182 70 172 Z" fill="{VERT2}"/>'
-    # pattes
-    g+=f'<rect x="70" y="170" width="24" height="24" rx="10" fill="{VERT}"/><rect x="110" y="170" width="24" height="24" rx="10" fill="{VERT}"/>'
-    # corps et ventre
-    g+=f'<ellipse cx="102" cy="140" rx="46" ry="46" fill="{VERT2}"/><ellipse cx="108" cy="146" rx="28" ry="32" fill="#cfe8b4"/>'
-    # piques du dos
-    for (px,py) in [(58,74),(66,58),(80,46)]:
-        g+=f'<path d="M{px-7} {py+8} L{px} {py-8} L{px+7} {py+8} Z" fill="{VERT}"/>'
-    # tête (gros museau arrondi)
-    g+=f'<rect x="58" y="44" width="112" height="76" rx="38" fill="{VERT2}"/>'
-    g+=visage(112,80,0.9)
-    # petites dents
-    g+=f'<path d="M150 104 l5 8 l5 -8 Z M136 108 l5 7 l5 -7 Z" fill="#fff"/>'
-    # narine
-    g+=f'<circle cx="160" cy="64" r="3" fill="{VERT}"/>'
-    # bras minuscules
-    g+=f'<path d="M126 132 q12 2 14 10" stroke="{VERT}" stroke-width="7" fill="none" stroke-linecap="round"/><path d="M118 140 q10 4 10 12" stroke="{VERT}" stroke-width="7" fill="none" stroke-linecap="round"/>'
+    # Le dino redessiné par Guillaume (Vectorcraft) : corps et tête, placés aux mêmes repères qu'avant
+    # (centre du ventre ~ (102, 140), tête de x 58 à 170 et y 44 à 120) pour que cuillère, toque,
+    # panier et câlin restent en place.
+    g+=f'<g transform="translate(12 94) scale(0.651)">{DINO_CORPS}</g>'
+    g+=f'<g transform="translate(51.15 40.4) scale(0.858)">{DINO_TETE}</g>'
     if cuillere:
         # groupes nommés : l'appli fait tourner la cuillère et tomber la toque (animation CSS)
         g+=f'<g class="ch-cuillere"><path d="M142 140 L176 98" stroke="{BOIS}" stroke-width="7" stroke-linecap="round"/><ellipse cx="180" cy="92" rx="9" ry="13" transform="rotate(40 180 92)" fill="{BOIS}"/></g>'
