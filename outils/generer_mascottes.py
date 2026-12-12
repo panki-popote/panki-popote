@@ -147,12 +147,12 @@ def rouage(cx, cy, r=22, dents=8, couleur="#8796ab"):
     return g
 
 def reglages():
-    # le brocoli bricole un rouage, le jette, et en attrape un nouveau (animation CSS)
+    # le brocoli bricole un rouage gris, le jette, attrape un rouage doré, le jette, et récupère le gris (animation CSS en boucle)
     g='<g class="re-broco">'+brocoli(-14,16,0.86)
-    g+=f'<path d="M100 166 q14 -2 24 -12" stroke="{VERT3}" stroke-width="6" fill="none" stroke-linecap="round"/>'
+    g+=f'<path d="M102 165 q7 -1 12 -6" stroke="{VERT3}" stroke-width="6" fill="none" stroke-linecap="round"/>'
     g+=f'<path d="M50 168 q-10 -4 -12 -14" stroke="{VERT3}" stroke-width="6" fill="none" stroke-linecap="round"/></g>'
-    g+='<g class="re-rouage1">'+rouage(148,146,26)+'</g>'
-    g+='<g class="re-rouage2">'+rouage(148,146,26,couleur="#e4a63c")+'</g>'
+    g+='<g class="re-rouage1">'+rouage(138,150,24)+'</g>'
+    g+='<g class="re-rouage2">'+rouage(138,150,24,couleur="#e4a63c")+'</g>'
     return g
 
 def carrousel():
