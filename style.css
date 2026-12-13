@@ -445,3 +445,6 @@ table.nutri tr.vise th, table.nutri tr.vise td { color: var(--vert); font-weight
 .ligne-placard .moins, .ligne-placard .plus { width: 30px; height: 30px; border: 1px solid var(--bord); border-radius: 50%; background: #fff; font-size: 1.1rem; line-height: 1; padding: 0; }
 .qr-foyer { width: 180px; margin: 8px auto; background: #fff; padding: 6px; border: 1px solid var(--bord); border-radius: 10px; }
 .qr-foyer svg { width: 100%; height: auto; display: block; }
+.puces.avis { margin-top: 6px; }
+.puces.avis .puce.actif { background: var(--vert); color: #fff; border-color: var(--vert); }
+.pied-site { text-align: center; padding: 18px; font-size: .85rem; color: var(--gris); }

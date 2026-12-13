@@ -14,6 +14,14 @@ Ouvrir `index.html` dans le navigateur (double-clic). Aucune installation.
 - Export / import JSON dans Réglages pour sauvegarder ou partager ses recettes.
 - Prix : estimations moyennes, modifiables dans l'onglet Ingrédients.
 
+## Référencement et avis
+Le serveur publie une page par recette (`/recette/…`, avec données structurées schema.org/Recipe), des pages
+thématiques (`/recettes`, `/recettes/de-saison`, `/recettes/vegetariennes`…), `/sitemap.xml` et `/robots.txt`.
+Les recettes de base viennent de `recettes.json` : **après toute modification de data.js, recettes_carnet.js ou
+nutrition.js, relancer `node outils/exporter_recettes.js`** et committer `recettes.json`.
+Avis anonymes : `GET /api/votes`, `PUT /api/votes/{id}` (goût, difficulté, remarques ; le serveur ne garde que
+l'empreinte de l'identifiant de vote). « À refaire » / « à éviter » restent sur l'appareil.
+
 ## Foyers partagés
 Plusieurs appareils peuvent partager menu, placard, courses, semaines et recettes maison (Réglages → Foyer partagé).
 Pas de compte : un code secret `foy_…` (le serveur n'en garde que l'empreinte SHA-256), transmis par lien ou QR code.

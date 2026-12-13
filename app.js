@@ -40,7 +40,10 @@ const state = {
   semaines: LS.get("semaines", []),      // semaines enregistrées
   debut: LS.get("debut", null),          // date (AAAA-MM-JJ) du premier jour du menu
   portions: LS.get("portions", {}),      // portion mangée par repas (personnel, jamais partagé) : "début|jour|moment" -> facteur
-  foyer: LS.get("foyer", null),          // foyer partagé : { code, version, horo, inst, attente }
+  foyer: LS.get("foyer", null),
+  avis: LS.get("avis", {}),              // ton avis sur les recettes : { id: { gout, difficulte, remarques, perso } }
+  votes: LS.get("votes", {}),            // avis de la communauté (résumé reçu du serveur)
+  votant: LS.get("votant", null),        // identifiant anonyme de vote (le serveur n'en garde que l'empreinte)          // foyer partagé : { code, version, horo, inst, attente }
   recherche: "",
   // serveur Panki Popote : même adresse que l'appli quand elle est servie en http
   serveur: LS.get("serveur", location.protocol.startsWith("http") ? location.origin : ""),
@@ -69,6 +72,8 @@ function sauver() {
   LS.set("semaines", state.semaines);
   LS.set("debut", state.debut);
   LS.set("portions", state.portions);
+  LS.set("avis", state.avis);
+  LS.set("votes", state.votes);
   noterChangementsFoyer();
   LS.set("foyer", state.foyer);
   LS.set("serveur", state.serveur);
@@ -224,7 +229,12 @@ function badgesRegime(r) {
   return carnet + (reg === "vegan" ? '<span class="badge vegan">vegan</span>' : reg === "vege" ? '<span class="badge vege">végé</span>' : "");
 }
 // poids d'une recette selon les ingrédients aimés
-const poids = (r, med) => (1 + 2 * r.ingr.filter(([id]) => state.gouts[id] === 1).length) * facteurNutri(r, med);
+const poids = (r, med) => (1 + 2 * r.ingr.filter(([id]) => state.gouts[id] === 1).length) * facteurNutri(r, med) * facteurAvis(r);
+// ton avis personnel : « à refaire » et « très bon » sortent plus souvent, « pas bon » beaucoup moins
+function facteurAvis(r) {
+  const a = state.avis[r.id]; if (!a) return 1;
+  return (a.perso === "refaire" ? 3 : 1) * ({ 3: 1.5, 2: 1, 1: 0.3 }[a.gout] || 1);
+}
 // tirage pondéré (les recettes avec des ingrédients aimés, ou qui vont dans le sens des objectifs d'équilibre, sortent plus souvent)
 const melangerPondere = a => { const med = medianesNutri(a); return a.map(r => ({ r, k: Math.pow(Math.random(), 1 / poids(r, med)) })).sort((x, y) => y.k - x.k).map(x => x.r); };
 
@@ -289,7 +299,7 @@ function nutritionSemaine(plan) {
 // ---------- Génération du menu ----------
 function poolRecettes(saisonStricte = false) {
   const ing = ingredients(), mois = state.reglages.mois;
-  const ok = recettes().filter(r => categorie(r) === "plat" && compatible(r, ing));
+  const ok = recettes().filter(r => categorie(r) === "plat" && compatible(r, ing) && (state.avis[r.id] || {}).perso !== "eviter");
   const saison = ok.filter(r => !r.mois || r.mois.includes(mois));
   // si trop peu de recettes de saison, on complète avec les autres
   return saisonStricte || saison.length >= Math.min(7, ok.length) ? saison : ok;
@@ -359,7 +369,7 @@ function calculsSemaine() {
   const b = besoinsPlan(state.plan);
   const bioSet = bioEffectif(b);
   const total = cout(b, bioSet, ing), totalConv = cout(b, new Set(), ing), totalBio = cout(b, tousIds(b), ing);
-  const partBio = total > 0 ? Math.round(100 * [...b].filter(([id]) => bioSet.has(id)).reduce((s, [id, q]) => s + q * ing.get(id).bio, 0) / total) : 0;
+  const partBio = total > 0 ? Math.round(100 * [...b].filter(([id]) => bioSet.has(id)).reduce((s, [id, q]) => s + q * ((ing.get(id) || {}).bio || 0), 0) / total) : 0;
   return { ing, b, bioSet, total, totalConv, totalBio, partBio };
 }
 
@@ -627,7 +637,60 @@ function voirRecette(id) {
     <h3>Préparation</h3><ol class="etapes">${(r.etapes || []).map(e => `<li>${esc(e)}</li>`).join("")}</ol>
     ${r.note ? `<p class="aide">ℹ️ ${esc(r.note)}</p>` : ""}
     ${r.perso ? `<div class="btns">${boutonPartage(r)}<button class="btn secondaire" data-modifier-recette="${esc(r.id)}">✏️ Modifier</button><button class="btn danger" data-supprimer-recette="${esc(r.id)}">Supprimer</button></div>` : ""}
-    ${r.partagee ? `<p class="aide">Recette partagée par un utilisateur de Panki Popote.</p>` : ""}`);
+    ${r.partagee ? `<p class="aide">Recette partagée par un utilisateur de Panki Popote.</p>` : ""}
+    <div id="bloc-avis">${htmlAvis(r)}</div>`);
+}
+
+// ---------- Avis sur les recettes ----------
+const AVIS_GOUT = [[1, "😕", "Pas bon"], [2, "🙂", "Bon"], [3, "😋", "Très bon"]];
+const AVIS_DIFF = [[1, "Facile"], [2, "Moyen"], [3, "Difficile"]];
+const AVIS_REM = [["gras", "Trop gras"], ["sale", "Trop salé"], ["fade", "Fade"], ["long", "Trop long"], ["complexe", "Trop complexe"]];
+function htmlVotesCommunaute(id) {
+  const v = state.votes[id]; if (!v || !v.n) return "";
+  const m = [];
+  for (const [k, e, t] of AVIS_GOUT.slice().reverse()) if (v.gout[k - 1]) m.push(`${e} ${t.toLowerCase()} ${v.gout[k - 1]}`);
+  const d = v.difficulte.indexOf(Math.max(...v.difficulte));
+  if (v.difficulte[d]) m.push(`plutôt ${AVIS_DIFF[d][1].toLowerCase()}`);
+  for (const [k, t] of AVIS_REM) if (v.remarques[k]) m.push(`${t.toLowerCase()} (${v.remarques[k]})`);
+  return `<p class="aide">👥 ${v.n} avis : ${m.join(" · ")}</p>`;
+}
+function htmlAvis(r) {
+  const a = state.avis[r.id] || {}, rem = a.remarques || [];
+  const puce = (attr, val, actif, txt) => `<button class="puce ${actif ? "actif" : ""}" data-avis="${esc(r.id)}" data-${attr}="${val}">${txt}</button>`;
+  const peutVoter = state.serveur && !r.perso;
+  return `<h3>Ton avis</h3>
+    <div class="puces avis">${AVIS_GOUT.map(([k, e, t]) => puce("ag", k, a.gout === k, `${e} ${t}`)).join("")}</div>
+    <div class="puces avis">${AVIS_DIFF.map(([k, t]) => puce("diff", k, a.difficulte === k, t)).join("")}</div>
+    <div class="puces avis">${AVIS_REM.map(([k, t]) => puce("rem", k, rem.includes(k), t)).join("")}</div>
+    <div class="puces avis">${puce("perso", "refaire", a.perso === "refaire", "🔁 À refaire")}${puce("perso", "eviter", a.perso === "eviter", "🚫 À éviter")}</div>
+    <p class="aide">${a.perso === "eviter" ? "Cette recette ne sera plus proposée dans tes menus." : a.perso === "refaire" ? "Cette recette reviendra plus souvent dans tes menus." : "« À refaire » et « à éviter » ne concernent que tes menus."}${peutVoter ? " Ton avis sur le goût, la difficulté et les remarques est partagé anonymement." : ""}</p>
+    ${htmlVotesCommunaute(r.id)}`;
+}
+let minuteurVote = null;
+function changerAvis(id, d) {
+  const a = state.avis[id] = state.avis[id] || {};
+  if (d.ag) a.gout = a.gout === +d.ag ? 0 : +d.ag;
+  if (d.diff) a.difficulte = a.difficulte === +d.diff ? 0 : +d.diff;
+  if (d.rem) { const s = new Set(a.remarques || []); s.has(d.rem) ? s.delete(d.rem) : s.add(d.rem); a.remarques = [...s]; }
+  if (d.perso) a.perso = a.perso === d.perso ? null : d.perso;
+  if (!a.gout && !a.difficulte && !(a.remarques || []).length && !a.perso) delete state.avis[id];
+  sauver();
+  const r = recette(id), bloc = $("#bloc-avis");
+  if (r && bloc) bloc.innerHTML = htmlAvis(r);
+  if (d.perso) { rendreSemaine(); toast(a.perso === "eviter" ? "Elle ne sera plus proposée dans tes menus." : a.perso === "refaire" ? "Elle reviendra plus souvent ✔" : "C'est noté."); }
+  if (!d.perso && state.serveur && r && !r.perso) { clearTimeout(minuteurVote); minuteurVote = setTimeout(() => envoyerVote(id), 800); }
+}
+async function envoyerVote(id) {
+  if (!state.votant) { const b = new Uint8Array(16); crypto.getRandomValues(b); state.votant = [...b].map(x => x.toString(16).padStart(2, "0")).join(""); LS.set("votant", state.votant); }
+  const a = state.avis[id] || {};
+  try {
+    const rep = await apiServeur("/api/votes/" + encodeURIComponent(id), { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ votant: state.votant, gout: a.gout || 0, difficulte: a.difficulte || 0, remarques: a.remarques || [] }) });
+    if (rep.resume) state.votes[id] = rep.resume; else delete state.votes[id];
+    LS.set("votes", state.votes);
+    const r = recette(id), bloc = $("#bloc-avis");
+    if (r && bloc) bloc.innerHTML = htmlAvis(r);
+  } catch (e) { toast("Avis gardé ici, pas encore envoyé (" + e.message + ")."); }
 }
 
 const dureeTexte = m => m >= 120 ? `${Math.floor(m / 60)} h${m % 60 ? " " + (m % 60) : ""}` : m + " min";
@@ -1235,6 +1298,7 @@ async function synchroniser() {
     }
     state.prixServeur = prix && prix.prix && Object.keys(prix.prix).length ? prix : null;
     state.regions = regions || [];
+    apiServeur("/api/votes").then(v => { state.votes = v.votes || {}; LS.set("votes", state.votes); }).catch(() => {});
     state.etatServeur = `Connecté · ${state.partagees.recettes.length} recette(s) partagée(s) · prix du ${prix.date || "(pas encore calculés)"}`;
     // une recette supprimée du serveur ne doit pas casser le menu
     if (state.plan) state.plan = state.plan.filter(s => recette(s.recette));
@@ -1336,6 +1400,7 @@ document.addEventListener("click", e => {
   else if (d.ciForme) { choix.forme = d.ciForme; rendreChoix(); }
   else if (d.ciRetour) { if (d.ciRetour === "racine") choix.theme = null; choix.forme = null; rendreChoix(); }
   else if (d.ciIng) choisirIng(d.ciIng);
+  else if (d.avis) changerAvis(d.avis, d);
   else if (d.action === "ranger-achats") rangerAchats();
   else if (d.action === "foyer-creer") creerFoyer();
   else if (d.action === "foyer-rejoindre") rejoindreFoyer($("#code-foyer").value);
@@ -1845,6 +1910,8 @@ function htmlFoyer() {
 }
 // lien d'invitation : panki-popote.fr/#foyer=foy_…
 function verifierLienFoyer() {
+  const mr = location.hash.match(/recette=([\w-]+)/);
+  if (mr) { history.replaceState(null, "", location.pathname + location.search); setTimeout(() => { if (recette(mr[1])) voirRecette(mr[1]); }, 700); return; }
   const m = location.hash.match(/foyer=(foy_[0-9a-f]{32})/i);
   if (!m) return;
   history.replaceState(null, "", location.pathname + location.search);

@@ -31,6 +31,8 @@ use std::{
 };
 use tower_http::timeout::TimeoutLayer;
 
+mod pages;
+
 const OP_API: &str = "https://prices.openfoodfacts.org/api/v1/prices";
 const UA: &str = "PankiPopote/0.1 (appli libre de menus de la semaine)";
 const MIN_RELEVES: usize = 3;
@@ -57,6 +59,7 @@ const FICHIERS_APP: &[(&str, &str, &str)] = &[
     ("/icon-192.png", "icon-192.png", "image/png"),
     ("/icon-512.png", "icon-512.png", "image/png"),
     ("/apple-touch-icon.png", "apple-touch-icon.png", "image/png"),
+    ("/partage.png", "partage.png", "image/png"),
 ];
 
 const CSP_APP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
@@ -75,6 +78,8 @@ struct App {
     stats: Mutex<StatsJour>,
     /// dossier de la base : c'est là que la page d'admin dépose une demande de mise à jour
     dossier_donnees: std::path::PathBuf,
+    /// recettes publiques (recettes.json) pour les pages des moteurs de recherche et les votes
+    publiques: pages::Publiques,
 }
 
 /// Statistiques anonymes du jour. Un visiteur est reconnu par une empreinte (sel du jour + IP + navigateur) :
@@ -283,6 +288,7 @@ fn ouvrir_base(chemin: &str) -> Connection {
             version INTEGER NOT NULL, cree INTEGER NOT NULL, vu INTEGER NOT NULL);",
     )
     .expect("schéma");
+    pages::creer_table_votes(&c);
     c
 }
 
@@ -381,13 +387,18 @@ fn cle_nom(s: &str) -> String {
 
 /// 10 envois par heure et par adresse (recettes et ingrédients confondus)
 fn envoi_autorise(app: &App, ip: String) -> bool {
+    limite_autorisee(app, ip, ENVOIS_PAR_HEURE)
+}
+
+/// au plus `max` actions par heure pour une clé donnée (IP, éventuellement préfixée par le type d'action)
+fn limite_autorisee(app: &App, ip: String, max: usize) -> bool {
     let mut e = app.envois.lock().unwrap_or_else(|x| x.into_inner());
     if e.len() > 5000 {
         e.retain(|_, l| l.iter().any(|t| t.elapsed() < Duration::from_secs(3600)));
     }
     let liste = e.entry(ip).or_default();
     liste.retain(|t| t.elapsed() < Duration::from_secs(3600));
-    if liste.len() >= ENVOIS_PAR_HEURE {
+    if liste.len() >= max {
         return false;
     }
     liste.push(Instant::now());
@@ -1301,6 +1312,7 @@ async fn main() {
         db: Mutex::new(db), admin: admin.clone(), categories, envois: Mutex::new(HashMap::new()),
         echecs_admin: Mutex::new(HashMap::new()), proxy, hsts, dossier_app: std::path::PathBuf::from(&dossier_app),
         stats: Mutex::new(StatsJour { jour: String::new(), sel: String::new(), vus: HashSet::new() }),
+        publiques: pages::charger_publiques(std::path::Path::new(&dossier_app)),
         dossier_donnees: std::path::Path::new(&base).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| ".".into()),
     });
     if std::env::var("PANKI_SANS_PRIX").is_err() {
@@ -1314,6 +1326,13 @@ async fn main() {
         .route("/api/ingredients", post(proposer_ingredients))
         .route("/api/messages", post(envoyer_message))
         .route("/api/foyers", post(creer_foyer))
+        .route("/api/votes", get(pages::lire_votes))
+        .route("/api/votes/{id}", axum::routing::put(pages::voter))
+        .route("/recettes", get(pages::page_index))
+        .route("/recettes/{theme}", get(pages::page_theme))
+        .route("/recette/{slug}", get(pages::page_recette))
+        .route("/sitemap.xml", get(pages::sitemap))
+        .route("/robots.txt", get(pages::robots))
         .route("/api/foyer", get(lire_foyer).put(ecrire_foyer).layer(DefaultBodyLimit::max(TAILLE_MAX_FOYER)))
         .route("/api/prix", get(prix))
         .route("/api/releves", get(liste_releves))
