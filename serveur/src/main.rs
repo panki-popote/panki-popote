@@ -47,6 +47,7 @@ const FICHIERS_APP: &[(&str, &str, &str)] = &[
     ("/data.js", "data.js", "text/javascript; charset=utf-8"),
     ("/recettes_carnet.js", "recettes_carnet.js", "text/javascript; charset=utf-8"),
     ("/nutrition.js", "nutrition.js", "text/javascript; charset=utf-8"),
+    ("/qrcode.js", "qrcode.js", "text/javascript; charset=utf-8"),
     ("/config.js", "config.js", "text/javascript; charset=utf-8"),
     ("/prix_openprices.js", "prix_openprices.js", "text/javascript; charset=utf-8"),
     ("/sw.js", "sw.js", "text/javascript; charset=utf-8"),
@@ -276,7 +277,10 @@ fn ouvrir_base(chemin: &str) -> Connection {
             cree INTEGER NOT NULL, lu INTEGER NOT NULL DEFAULT 0);
          CREATE TABLE IF NOT EXISTS stats (
             jour TEXT NOT NULL, cle TEXT NOT NULL, valeur TEXT NOT NULL, n INTEGER NOT NULL,
-            PRIMARY KEY (jour, cle, valeur));",
+            PRIMARY KEY (jour, cle, valeur));
+         CREATE TABLE IF NOT EXISTS foyers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, empreinte TEXT NOT NULL UNIQUE, etat TEXT NOT NULL,
+            version INTEGER NOT NULL, cree INTEGER NOT NULL, vu INTEGER NOT NULL);",
     )
     .expect("schéma");
     c
@@ -458,6 +462,94 @@ async fn envoyer_message(State(app): State<S>, ConnectInfo(adr): ConnectInfo<Soc
     let contact = texte(&corps["contact"], 120);
     app.base().execute("INSERT INTO messages (genre, texte, contact, cree) VALUES (?1, ?2, ?3, ?4)", params![genre, txt, contact, maintenant() as i64]).unwrap();
     Json(json!({ "ok": true })).into_response()
+}
+
+// ---------------------------------------------------------------- foyers partagés
+// Un foyer est un état partagé (menu, placard, courses, semaines…) entre plusieurs appareils, retrouvé grâce à un
+// code secret « foy_ » + 32 caractères hexadécimaux. Le serveur n'en garde que l'empreinte SHA-256.
+// L'état est rangé par parties puis par clés ; chaque clé porte l'heure de sa dernière modification (t, en ms) :
+// à la fusion, la modification la plus récente l'emporte, clé par clé (une suppression est une clé à null).
+const PARTIES_FOYER: &[&str] = &["plan", "debut", "placard", "achetes", "semaines", "recettes", "ingredients", "reglages"];
+const TAILLE_MAX_FOYER: usize = 512 * 1024;
+
+fn code_foyer(h: &HeaderMap) -> Option<String> {
+    let c = h.get("x-foyer")?.to_str().ok()?;
+    (c.len() == 36 && c.starts_with("foy_") && c[4..].chars().all(|x| x.is_ascii_hexdigit())).then(|| c.to_string())
+}
+
+async fn creer_foyer(State(app): State<S>, ConnectInfo(adr): ConnectInfo<SocketAddr>, h: HeaderMap) -> Response {
+    if !envoi_autorise(&app, ip_client(&app, &h, adr)) {
+        return erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'envois, réessaie dans une heure");
+    }
+    let code = format!("foy_{}", jeton_aleatoire());
+    let t = maintenant() as i64;
+    app.base().execute("INSERT INTO foyers (empreinte, etat, version, cree, vu) VALUES (?1, '{}', 0, ?2, ?2)", params![empreinte(&code), t]).unwrap();
+    Json(json!({ "ok": true, "code": code, "version": 0, "etat": {} })).into_response()
+}
+
+fn charger_foyer(c: &Connection, code: &str) -> Option<(i64, Value, i64)> {
+    c.query_row("SELECT id, etat, version FROM foyers WHERE empreinte=?1", [empreinte(code)], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+    })
+    .optional()
+    .ok()
+    .flatten()
+    .map(|(id, e, v)| (id, serde_json::from_str(&e).unwrap_or_else(|_| json!({})), v))
+}
+
+async fn lire_foyer(State(app): State<S>, h: HeaderMap) -> Response {
+    let Some(code) = code_foyer(&h) else { return erreur(StatusCode::UNAUTHORIZED, "code de foyer invalide") };
+    let c = app.base();
+    let Some((id, etat, version)) = charger_foyer(&c, &code) else { return erreur(StatusCode::NOT_FOUND, "foyer inconnu") };
+    let _ = c.execute("UPDATE foyers SET vu=?1 WHERE id=?2", params![maintenant() as i64, id]);
+    Json(json!({ "ok": true, "version": version, "etat": etat })).into_response()
+}
+
+/// Fusionne des modifications dans l'état d'un foyer ; renvoie vrai si quelque chose a changé
+fn fusionner_foyer(etat: &mut Value, parties: &serde_json::Map<String, Value>) -> bool {
+    let mut change = false;
+    if !etat.is_object() {
+        *etat = json!({});
+    }
+    for (p, cles) in parties {
+        if !PARTIES_FOYER.contains(&p.as_str()) {
+            continue;
+        }
+        let Some(cles) = cles.as_object() else { continue };
+        let partie = etat.as_object_mut().unwrap().entry(p.clone()).or_insert_with(|| json!({}));
+        if !partie.is_object() {
+            *partie = json!({});
+        }
+        let partie = partie.as_object_mut().unwrap();
+        for (k, e) in cles.iter().take(2000) {
+            let Some(t) = e["t"].as_f64() else { continue };
+            if k.is_empty() || k.len() > 100 {
+                continue;
+            }
+            let actuel = partie.get(k).and_then(|x| x["t"].as_f64()).unwrap_or(-1.0);
+            if t > actuel {
+                partie.insert(k.clone(), json!({ "t": t, "d": e.get("d").cloned().unwrap_or(Value::Null) }));
+                change = true;
+            }
+        }
+    }
+    change
+}
+
+async fn ecrire_foyer(State(app): State<S>, h: HeaderMap, Json(corps): Json<Value>) -> Response {
+    let Some(code) = code_foyer(&h) else { return erreur(StatusCode::UNAUTHORIZED, "code de foyer invalide") };
+    let Some(parties) = corps["parties"].as_object() else { return erreur(StatusCode::BAD_REQUEST, "rien à enregistrer") };
+    let c = app.base();
+    let Some((id, mut etat, mut version)) = charger_foyer(&c, &code) else { return erreur(StatusCode::NOT_FOUND, "foyer inconnu") };
+    if fusionner_foyer(&mut etat, parties) {
+        let texte = etat.to_string();
+        if texte.len() > TAILLE_MAX_FOYER {
+            return erreur(StatusCode::PAYLOAD_TOO_LARGE, "le foyer contient trop de données");
+        }
+        version += 1;
+        c.execute("UPDATE foyers SET etat=?1, version=?2, vu=?3 WHERE id=?4", params![texte, version, maintenant() as i64, id]).unwrap();
+    }
+    Json(json!({ "ok": true, "version": version, "etat": etat })).into_response()
 }
 
 /// Un utilisateur propose ses ingrédients « maison » pour qu'ils deviennent des références pour tous
@@ -1221,6 +1313,8 @@ async fn main() {
         .route("/api/recettes", get(recettes_validees).post(envoyer_recette))
         .route("/api/ingredients", post(proposer_ingredients))
         .route("/api/messages", post(envoyer_message))
+        .route("/api/foyers", post(creer_foyer))
+        .route("/api/foyer", get(lire_foyer).put(ecrire_foyer).layer(DefaultBodyLimit::max(TAILLE_MAX_FOYER)))
         .route("/api/prix", get(prix))
         .route("/api/releves", get(liste_releves))
         .route("/admin", get(page_admin))
@@ -1256,6 +1350,20 @@ async fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn foyer_fusion_par_cle() {
+        use super::*;
+        let mut e = json!({});
+        let p1 = json!({"placard": {"riz": {"t": 10.0, "d": 0.5}, "oeufs": {"t": 10.0, "d": 6}}, "inconnu": {"x": {"t": 1.0, "d": 1}}});
+        assert!(fusionner_foyer(&mut e, p1.as_object().unwrap()));
+        assert!(e.get("inconnu").is_none());
+        // plus ancien : ignoré ; plus récent : gagne ; suppression = null
+        let p2 = json!({"placard": {"riz": {"t": 5.0, "d": 9}, "oeufs": {"t": 20.0, "d": null}}});
+        assert!(fusionner_foyer(&mut e, p2.as_object().unwrap()));
+        assert_eq!(e["placard"]["riz"]["d"], json!(0.5));
+        assert_eq!(e["placard"]["oeufs"]["d"], Value::Null);
+        assert!(!fusionner_foyer(&mut e, p2.as_object().unwrap()));
+    }
     use super::sans_numero;
     #[test]
     fn numeros() {

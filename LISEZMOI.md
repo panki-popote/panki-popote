@@ -14,6 +14,12 @@ Ouvrir `index.html` dans le navigateur (double-clic). Aucune installation.
 - Export / import JSON dans Réglages pour sauvegarder ou partager ses recettes.
 - Prix : estimations moyennes, modifiables dans l'onglet Ingrédients.
 
+## Foyers partagés
+Plusieurs appareils peuvent partager menu, placard, courses, semaines et recettes maison (Réglages → Foyer partagé).
+Pas de compte : un code secret `foy_…` (le serveur n'en garde que l'empreinte SHA-256), transmis par lien ou QR code.
+Routes : `POST /api/foyers` (création), `GET`/`PUT /api/foyer` (en-tête `X-Foyer`). Fusion clé par clé, la modification
+la plus récente l'emporte. Calories, portions et objectifs restent sur l'appareil. QR code : qrcode-generator (MIT, Kazuhiko Arase).
+
 ## Valeurs nutritionnelles
 Les calories et nutriments des plats (par portion) sont **estimés** à partir de la table **Ciqual** de l'Anses
 (Licence Ouverte, https://ciqual.anses.fr/). `nutrition.js` est généré par `outils/generer_nutrition.py`

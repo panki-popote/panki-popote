@@ -438,3 +438,10 @@ table.nutri tr.vise th, table.nutri tr.vise td { color: var(--vert); font-weight
   .imp-ingr { font-style: italic; margin: 0 0 4pt; }
   .imp-pied { margin-top: 16pt; font-size: 9pt; color: #555; }
 }
+.qte-rapide { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--vert-clair); }
+.qte-rapide p { margin: 0 0 8px; }
+.qte-rapide .puces { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.qte-rapide .puce { border: 1px solid var(--vert); background: #fff; color: var(--vert); border-radius: 99px; padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+.ligne-placard .moins, .ligne-placard .plus { width: 30px; height: 30px; border: 1px solid var(--bord); border-radius: 50%; background: #fff; font-size: 1.1rem; line-height: 1; padding: 0; }
+.qr-foyer { width: 180px; margin: 8px auto; background: #fff; padding: 6px; border: 1px solid var(--bord); border-radius: 10px; }
+.qr-foyer svg { width: 100%; height: auto; display: block; }

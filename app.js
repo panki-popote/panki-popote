@@ -39,6 +39,8 @@ const state = {
   placard: LS.get("placard", {}),        // id ingrédient -> quantité (dans l'unité de l'ingrédient)
   semaines: LS.get("semaines", []),      // semaines enregistrées
   debut: LS.get("debut", null),          // date (AAAA-MM-JJ) du premier jour du menu
+  portions: LS.get("portions", {}),      // portion mangée par repas (personnel, jamais partagé) : "début|jour|moment" -> facteur
+  foyer: LS.get("foyer", null),          // foyer partagé : { code, version, horo, inst, attente }
   recherche: "",
   // serveur Panki Popote : même adresse que l'appli quand elle est servie en http
   serveur: LS.get("serveur", location.protocol.startsWith("http") ? location.origin : ""),
@@ -66,6 +68,9 @@ function sauver() {
   LS.set("placard", state.placard);
   LS.set("semaines", state.semaines);
   LS.set("debut", state.debut);
+  LS.set("portions", state.portions);
+  noterChangementsFoyer();
+  LS.set("foyer", state.foyer);
   LS.set("serveur", state.serveur);
   LS.set("partagees", state.partagees);
   LS.set("prixServeur", state.prixServeur);
@@ -412,7 +417,7 @@ function htmlJours(c) {
       const cr = cout(besoinsRecette(r), c.bioSet, c.ing);
       let ligneKcal = "";
       if (suivi) {
-        const nr = nutritionRecette(r), q = s.portion || 1;
+        const nr = nutritionRecette(r), q = portionDe(s);
         if (nr) kcalJour += nr.v[0] * q; else manque = true;
         ligneKcal = `<div class="repas-kcal"><span>${nr ? `≈ <strong>${Math.round(nr.v[0] * q)} kcal</strong>` : "calories inconnues"}</span>
           <label>portion mangée <select data-portion="${i}">${PORTIONS.map(([v, t]) => `<option value="${v}" ${v === q ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>`;
@@ -677,8 +682,9 @@ function classementDe(i) {
   return ["autres", "Tous"];
 }
 let choix = null; // { ligne, theme, forme, q }
+// ligne : une ligne du formulaire de recette, ou une fonction appelée avec l'id choisi (placard)
 function ouvrirChoix(ligne) {
-  choix = { ligne, theme: null, forme: null, q: "" };
+  choix = { ligne, theme: null, forme: null, q: "", rappel: typeof ligne === "function" };
   let el = $("#choix-ing");
   if (!el) { document.body.insertAdjacentHTML("beforeend", `<div id="choix-ing" class="choix-ing" role="dialog" aria-label="Choisir un ingrédient"></div>`); el = $("#choix-ing"); }
   el.classList.remove("cache");
@@ -700,7 +706,7 @@ function rendreChoix() {
   const tous = [...ingredients().values()];
   const corps = $("#choix-corps");
   const q = cleNom(choix.q);
-  const creer = `<button type="button" class="btn secondaire petit choix-creer" data-action="choix-creer">➕ Créer ${choix.q.trim() ? `« ${esc(choix.q.trim())} »` : "un nouvel ingrédient"}</button>`;
+  const creer = choix.rappel ? "" : `<button type="button" class="btn secondaire petit choix-creer" data-action="choix-creer">➕ Créer ${choix.q.trim() ? `« ${esc(choix.q.trim())} »` : "un nouvel ingrédient"}</button>`;
   if (q) {
     const res = tous.filter(i => cleNom(i.nom).includes(q)).sort((a, b) => cleNom(a.nom).indexOf(q) - cleNom(b.nom).indexOf(q) || a.nom.localeCompare(b.nom));
     corps.innerHTML = `<p class="aide">${res.length} résultat${res.length > 1 ? "s" : ""}</p><div class="tuiles">${res.map(tuileIng).join("")}</div>${creer}`;
@@ -728,6 +734,7 @@ function rendreChoix() {
 function choisirIng(id) {
   const ligne = choix && choix.ligne; fermerChoix();
   if (!ligne) return;
+  if (typeof ligne === "function") { ligne(id); return; }
   remplirLigne(ligne, id);
   ligne.querySelector(".f-qte").focus();
 }
@@ -974,6 +981,7 @@ function rendreReglages() {
     <label class="case"><input type="checkbox" data-repas="soir" ${R.repas.includes("soir") ? "checked" : ""}> Soir</label>
     <label>Saison (mois)</label><select data-reglage="mois">${NOMS_MOIS.map((m, k) => `<option value="${k + 1}" ${R.mois === k + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
     </div>
+    <div class="carte" id="carte-foyer"><h2>🏠 Foyer partagé</h2>${htmlFoyer()}</div>
     <div class="carte"><h2>Régime et goûts</h2>${htmlRegimeGouts()}</div>
     <div class="carte"><h2>Équilibre des menus</h2>
     <p class="aide">Panki Popote estime les calories et les nutriments de chaque plat d'après la ${MENTION_CIQUAL}. Coche un ou plusieurs objectifs : les plats qui vont dans ce sens sortiront plus souvent.</p>
@@ -1329,8 +1337,16 @@ document.addEventListener("click", e => {
   else if (d.ciRetour) { if (d.ciRetour === "racine") choix.theme = null; choix.forme = null; rendreChoix(); }
   else if (d.ciIng) choisirIng(d.ciIng);
   else if (d.action === "ranger-achats") rangerAchats();
+  else if (d.action === "foyer-creer") creerFoyer();
+  else if (d.action === "foyer-rejoindre") rejoindreFoyer($("#code-foyer").value);
+  else if (d.action === "foyer-quitter") quitterFoyer();
+  else if (d.action === "foyer-copier") navigator.clipboard.writeText(lienFoyer()).then(() => toast("Lien copié ✔"), () => toast("Copie impossible"));
+  else if (d.action === "foyer-inviter") { if (navigator.share) navigator.share({ title: "Rejoins notre foyer Panki Popote", text: "Pour partager nos menus et notre liste de courses :", url: lienFoyer() }).catch(() => {}); else navigator.clipboard.writeText(lienFoyer()).then(() => toast("Lien copié ✔")); }
   else if (d.cuisine !== undefined) basculerCuisine(+d.cuisine);
-  else if (d.action === "placard-ajouter") ajouterAuPlacardDepuisFormulaire();
+  else if (d.action === "placard-choisir") choisirPourPlacard();
+  else if (d.action === "placard-annuler") { $("#placard-qte-choix").innerHTML = ""; }
+  else if (d.placardAjout) ajouterDepuisChoix(d.placardAjout, d.q !== undefined ? +d.q : undefined);
+  else if (d.placardPas) { const i = ingredients().get(d.placardPas); if (i) { ajouterPlacard(i.id, (+d.sens) * (PAS_PLACARD[i.unite] || 1)); sauver(); rendrePlacard(); rendreCourses(); } }
   else if (d.placardRetirer) { delete state.placard[d.placardRetirer]; sauver(); rendrePlacard(); rendreCourses(); }
   else if (d.action === "placard-vider") { if (confirm("Vider tout le placard ?")) { state.placard = {}; sauver(); rendrePlacard(); rendreCourses(); } }
   else if (d.action === "enregistrer-semaine") enregistrerSemaine();
@@ -1403,10 +1419,9 @@ document.addEventListener("change", e => {
     sauver(); rendrePlacard(); rendreCourses();
   }
   else if (t.hasAttribute("data-debut")) { if (t.value) { state.debut = t.value; sauver(); rendreSemaine(); } }
-  else if (t.id === "placard-ing") { const i = ingredientParNom(t.value); $("#placard-unite").textContent = i ? uniteSaisie(i.unite)[0] : ""; }
   else if (t.hasAttribute("data-suivi-calories")) { state.reglages.suiviCalories = t.checked; sauver(); rendreReglages(); rendreSemaine(); }
   else if (t.hasAttribute("data-repere-kcal")) { const v = parseInt(t.value, 10); state.reglages.repereKcal = v > 0 ? v : 0; sauver(); rendreSemaine(); }
-  else if (d.portion !== undefined) { const sl = state.plan[+d.portion]; if (sl) { sl.portion = +t.value; sauver(); rendreSemaine(); } }
+  else if (d.portion !== undefined) { const sl = state.plan[+d.portion]; if (sl) { const k = cleRepas(sl); if (+t.value === 1) delete state.portions[k]; else state.portions[k] = +t.value; sauver(); rendreSemaine(); } }
   else if (d.objectif) {
     const s = new Set(state.reglages.objectifs || []); t.checked ? s.add(d.objectif) : s.delete(d.objectif);
     state.reglages.objectifs = Object.keys(OBJECTIFS).filter(o => s.has(o)); sauver(); rendreSemaine();
@@ -1579,12 +1594,8 @@ function rendrePlacard() {
   for (const id of ids) { const i = ing.get(id); (parRayon[i.rayon] = parRayon[i.rayon] || []).push(i); }
   let html = `<div class="carte"><h2>🥫 Mon placard</h2>
     <p class="aide">Ce que tu as chez toi. Les achats rangés depuis la liste de courses arrivent ici ; les repas marqués 🍳 cuisinés en retirent leurs ingrédients. La liste de courses déduit ce que tu as déjà.</p>
-    <div class="ajout-placard">
-      <input id="placard-ing" type="text" list="dl-placard" placeholder="Ajouter un ingrédient…" autocomplete="off">
-      <input id="placard-qte" type="text" inputmode="decimal" placeholder="quantité"><span id="placard-unite" class="aide"></span>
-      <button class="btn petit" data-action="placard-ajouter">Ajouter</button>
-    </div>
-    <datalist id="dl-placard">${[...ing.values()].sort((a, b) => a.nom.localeCompare(b.nom)).map(i => `<option value="${esc(i.nom)}">`).join("")}</datalist></div>`;
+    <div class="btns"><button class="btn" data-action="placard-choisir">➕ Ajouter un ingrédient</button></div>
+    <div id="placard-qte-choix"></div></div>`;
   if (!ids.length) html += `<div class="carte vide"><p>Ton placard est vide pour l'instant.</p><p class="aide">Ajoute ce que tu as déjà, ou range tes achats depuis la liste de courses.</p></div>`;
   const ordre = Object.keys(parRayon).sort((a, b) => (RAYONS.indexOf(a) + 99) % 99 - (RAYONS.indexOf(b) + 99) % 99);
   for (const rayon of ordre) {
@@ -1594,7 +1605,9 @@ function rendrePlacard() {
       const v = Math.round(q * f * 10) / 10;
       html += `<div class="ligne-placard">
         <span class="nom">${esc(i.nom)}${besoin > 1e-6 ? `<small class="${besoin > q + 1e-6 ? "manque" : "ok"}">${besoin > q + 1e-6 ? "il en faudra" : "prévu au menu :"} ${formatQte(besoin, i.unite)}</small>` : ""}</span>
+        <button class="icone moins" title="Moins" data-placard-pas="${esc(i.id)}" data-sens="-1">−</button>
         <input type="text" inputmode="decimal" value="${String(v).replace(".", ",")}" data-placard-qte="${esc(i.id)}" aria-label="Quantité de ${esc(i.nom)}"><span class="unite">${u}</span>
+        <button class="icone plus" title="Plus" data-placard-pas="${esc(i.id)}" data-sens="1">+</button>
         <button class="icone" title="Retirer du placard" data-placard-retirer="${esc(i.id)}">✕</button></div>`;
     }
     html += `</div>`;
@@ -1602,17 +1615,29 @@ function rendrePlacard() {
   if (ids.length) html += `<div class="btns"><button class="btn secondaire petit" data-action="placard-vider">Vider le placard</button></div>`;
   el.innerHTML = html;
 }
-function ingredientParNom(nom) {
-  const n = nom.trim().toLowerCase();
-  return [...ingredients().values()].find(i => i.nom.toLowerCase() === n);
+// quantités proposées d'un toucher, selon l'unité
+const QTES_RAPIDES = { kg: [[0.25, "250 g"], [0.5, "500 g"], [1, "1 kg"], [2, "2 kg"]], L: [[0.25, "25 cl"], [0.5, "50 cl"], [1, "1 L"], [2, "2 L"]], "pièce": [[1, "1"], [2, "2"], [4, "4"], [6, "6"], [12, "12"]] };
+const PAS_PLACARD = { kg: 0.1, L: 0.1, "pièce": 1 };
+function choisirPourPlacard() {
+  ouvrirChoix(id => {
+    const i = ingredients().get(id); if (!i) return;
+    const zone = $("#placard-qte-choix"); if (!zone) return;
+    const [u] = uniteSaisie(i.unite);
+    zone.innerHTML = `<div class="qte-rapide"><p><strong>${esc(i.nom)}</strong> : combien en as-tu ?</p>
+      <div class="puces">${(QTES_RAPIDES[i.unite] || QTES_RAPIDES["pièce"]).map(([q, t]) => `<button class="puce" data-placard-ajout="${esc(id)}" data-q="${q}">${t}</button>`).join("")}</div>
+      <div class="ajout-placard"><input id="placard-qte" type="text" inputmode="decimal" placeholder="autre quantité"><span class="aide">${u}</span>
+      <button class="btn petit" data-placard-ajout="${esc(id)}">OK</button><button class="btn secondaire petit" data-action="placard-annuler">Annuler</button></div></div>`;
+    zone.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
 }
-function ajouterAuPlacardDepuisFormulaire() {
-  const i = ingredientParNom($("#placard-ing").value || "");
-  if (!i) { toast("Choisis un ingrédient dans la liste."); return; }
-  const [, f] = uniteSaisie(i.unite);
-  const v = parseFloat(($("#placard-qte").value || "").replace(",", "."));
-  if (!(v > 0)) { toast("Indique une quantité."); return; }
-  ajouterPlacard(i.id, v / f); sauver(); rendrePlacard(); rendreCourses();
+function ajouterDepuisChoix(id, q) {
+  const i = ingredients().get(id); if (!i) return;
+  if (q === undefined) {
+    const v = parseFloat((($("#placard-qte") || {}).value || "").replace(",", "."));
+    if (!(v > 0)) { toast("Choisis ou indique une quantité."); return; }
+    q = v / uniteSaisie(i.unite)[1];
+  }
+  ajouterPlacard(id, q); sauver(); rendrePlacard(); rendreCourses();
   toast(`${i.nom} ajouté au placard ✔`);
 }
 
@@ -1637,7 +1662,7 @@ function enregistrerSemaine(silencieux) {
   if (!state.plan || !state.plan.length) return;
   const debut = debutMenu();
   const w = { id: debut, nom: `Semaine du ${libelleJour(0, debut).toLowerCase()}`, debut, personnes: state.reglages.personnes,
-    plan: state.plan.map(({ jour, moment, recette, portion }) => ({ jour, moment, recette, ...(portion ? { portion } : {}) })) };
+    plan: state.plan.map(({ jour, moment, recette }) => ({ jour, moment, recette })) };
   const k = state.semaines.findIndex(x => x.id === w.id);
   if (k >= 0) state.semaines[k] = w; else state.semaines.push(w);
   sauver(); rendreSemaine();
@@ -1657,6 +1682,178 @@ function ouvrirSemaine(id) {
   state.achetes.clear(); sauver(); rendreTout(); window.scrollTo(0, 0);
   toast(`${w.nom} ouverte`);
 }
+
+const cleRepas = s => `${debutMenu()}|${s.jour}|${s.moment}`;
+const portionDe = s => state.portions[cleRepas(s)] || 1;
+
+// ---------- Foyer partagé ----------
+// Plusieurs appareils partagent menu, placard, courses, semaines et recettes maison. Chaque donnée est rangée par
+// « partie/clé » avec l'heure de sa dernière modification : à la synchronisation, la plus récente l'emporte, clé par clé.
+// Restent personnels : calories, portions, objectifs, affichage.
+const REGLAGES_FOYER = ["personnes", "jours", "repas", "mode", "budget", "regime", "maxCarnes"];
+var foyerApplication = false, foyerMinuteur = null, foyerRenduEnAttente = false;
+function partiesLocales() {
+  const p = { plan: { _: state.plan || null }, debut: { _: state.debut || null }, placard: {}, achetes: {}, semaines: {}, recettes: {}, ingredients: {}, reglages: {} };
+  for (const [id, q] of Object.entries(state.placard)) p.placard[id] = q;
+  for (const id of state.achetes) p.achetes[id] = true;
+  for (const w of state.semaines) p.semaines[w.id] = w;
+  for (const r of state.mesRecettes) p.recettes[r.id] = r;
+  for (const i of state.mesIngredients) p.ingredients[i.id] = i;
+  for (const k of REGLAGES_FOYER) if (state.reglages[k] !== undefined) p.reglages[k] = state.reglages[k];
+  return p;
+}
+function noterChangementsFoyer() {
+  const F = state.foyer;
+  if (!F || foyerApplication) return;
+  const parts = partiesLocales(), vus = new Set(), t = Date.now();
+  let n = 0;
+  for (const [p, cles] of Object.entries(parts)) for (const [k, v] of Object.entries(cles)) {
+    const cle = p + "/" + k, j = JSON.stringify(v === undefined ? null : v);
+    vus.add(cle);
+    if (F.inst[cle] !== j) { F.inst[cle] = j; F.horo[cle] = t; F.attente[cle] = 1; n++; }
+  }
+  for (const cle of Object.keys(F.inst)) if (!vus.has(cle) && F.inst[cle] !== "null") { F.inst[cle] = "null"; F.horo[cle] = t; F.attente[cle] = 1; n++; }
+  if (n) { clearTimeout(foyerMinuteur); foyerMinuteur = setTimeout(envoyerFoyer, 1200); }
+}
+function reconstruireDepuisFoyer() {
+  const F = state.foyer, val = cle => F.inst[cle] === undefined ? undefined : JSON.parse(F.inst[cle]);
+  const cles = p => Object.keys(F.inst).filter(c => c.startsWith(p + "/")).map(c => [c.slice(p.length + 1), val(c)]).filter(([, v]) => v !== null && v !== undefined);
+  if (val("plan/_") !== undefined) state.plan = val("plan/_");
+  if (val("debut/_") !== undefined) state.debut = val("debut/_");
+  state.placard = Object.fromEntries(cles("placard"));
+  state.achetes = new Set(cles("achetes").map(([k]) => k));
+  state.semaines = cles("semaines").map(([, v]) => v);
+  state.mesRecettes = cles("recettes").map(([, v]) => v);
+  state.mesIngredients = cles("ingredients").map(([, v]) => v);
+  for (const [k, v] of cles("reglages")) if (REGLAGES_FOYER.includes(k)) state.reglages[k] = v;
+}
+function appliquerFoyer(rep) {
+  const F = state.foyer; if (!F || !rep || !rep.etat) return;
+  let change = false;
+  for (const [p, cles] of Object.entries(rep.etat)) for (const [k, e] of Object.entries(cles || {})) {
+    const cle = p + "/" + k;
+    if (F.attente[cle] || (F.horo[cle] || 0) >= e.t) continue;
+    F.horo[cle] = e.t; F.inst[cle] = JSON.stringify(e.d === undefined ? null : e.d); change = true;
+  }
+  F.version = rep.version; F.vu = Date.now(); F.erreur = "";
+  if (change) {
+    reconstruireDepuisFoyer();
+    foyerApplication = true; sauver(); foyerApplication = false;
+    rendreApresFoyer();
+  } else LS.set("foyer", F);
+}
+function rendreApresFoyer() {
+  const a = document.activeElement;
+  if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && !$("#reglages").contains(a)) {
+    if (!foyerRenduEnAttente) { foyerRenduEnAttente = true; a.addEventListener("blur", () => { foyerRenduEnAttente = false; rendreTout(); }, { once: true }); }
+    return;
+  }
+  rendreTout();
+}
+const enteteFoyer = () => ({ "Content-Type": "application/json", "X-Foyer": state.foyer.code });
+async function envoyerFoyer() {
+  const F = state.foyer; if (!F || !state.serveur) return;
+  const cles = Object.keys(F.attente); if (!cles.length) return lireFoyer();
+  const parties = {}, envoyes = {};
+  for (const cle of cles) {
+    const i = cle.indexOf("/"), p = cle.slice(0, i), k = cle.slice(i + 1);
+    (parties[p] = parties[p] || {})[k] = { t: F.horo[cle], d: JSON.parse(F.inst[cle]) };
+    envoyes[cle] = F.horo[cle];
+  }
+  try {
+    const rep = await apiServeur("/api/foyer", { method: "PUT", headers: enteteFoyer(), body: JSON.stringify({ parties }) });
+    for (const [cle, t] of Object.entries(envoyes)) if (F.horo[cle] === t) delete F.attente[cle];
+    appliquerFoyer(rep);
+  } catch (e) { erreurFoyer(e); }
+}
+async function lireFoyer() {
+  const F = state.foyer; if (!F || !state.serveur) return;
+  if (Object.keys(F.attente).length) return envoyerFoyer();
+  try {
+    const rep = await apiServeur("/api/foyer", { headers: enteteFoyer() });
+    if (rep.version !== F.version) appliquerFoyer(rep); else { F.vu = Date.now(); F.erreur = ""; LS.set("foyer", F); }
+  } catch (e) { erreurFoyer(e); }
+  majEtatFoyer();
+}
+function erreurFoyer(e) {
+  if (!state.foyer) return;
+  state.foyer.erreur = /inconnu/.test(e.message) ? "Ce foyer n'existe plus sur le serveur." : "Hors ligne : les changements seront envoyés au retour du réseau.";
+  LS.set("foyer", state.foyer); majEtatFoyer();
+}
+function majEtatFoyer() { const el = $("#etat-foyer"); if (el && state.foyer) el.textContent = texteEtatFoyer(); }
+function texteEtatFoyer() {
+  const F = state.foyer; if (!F) return "";
+  if (F.erreur) return "⚠️ " + F.erreur;
+  if (!F.vu) return "Synchronisation…";
+  const s = Math.round((Date.now() - F.vu) / 1000);
+  return `✔ Synchronisé ${s < 60 ? "à l'instant" : `il y a ${Math.round(s / 60)} min`}`;
+}
+const nouveauFoyer = code => ({ code, version: -1, horo: {}, inst: {}, attente: {}, vu: 0, erreur: "" });
+async function creerFoyer() {
+  if (!state.serveur) { toast("Il faut le serveur Panki Popote pour partager un foyer."); return; }
+  try {
+    const rep = await apiServeur("/api/foyers", { method: "POST" });
+    state.foyer = nouveauFoyer(rep.code);
+    sauver(); await envoyerFoyer(); rendreReglages();
+    toast("Foyer créé ✔ Invite les autres avec le lien ou le QR code.");
+  } catch (e) { toast("Création impossible : " + e.message); }
+}
+async function rejoindreFoyer(code) {
+  code = (code || "").trim();
+  const m = code.match(/foy_[0-9a-f]{32}/i);
+  if (!m) { toast("Ce code de foyer n'est pas valable."); return; }
+  if (!state.serveur) { toast("Il faut le serveur Panki Popote pour rejoindre un foyer."); return; }
+  if (state.foyer && state.foyer.code === m[0]) { toast("Tu fais déjà partie de ce foyer."); return; }
+  if (!confirm("Rejoindre ce foyer ? Ton menu, ton placard, ta liste de courses et tes semaines seront remplacés par ceux du foyer. Tes recettes maison seront partagées avec lui.")) return;
+  const F = nouveauFoyer(m[0]);
+  try {
+    const rep = await apiServeur("/api/foyer", { headers: { "X-Foyer": F.code } });
+    // les recettes et ingrédients maison de cet appareil rejoignent le foyer
+    const t = Date.now(), loc = partiesLocales();
+    for (const p of ["recettes", "ingredients"]) for (const [k, v] of Object.entries(loc[p])) { const cle = p + "/" + k; F.inst[cle] = JSON.stringify(v); F.horo[cle] = t; F.attente[cle] = 1; }
+    state.foyer = F;
+    state.plan = null; state.placard = {}; state.achetes = new Set(); state.semaines = [];
+    appliquerFoyer(rep);
+    reconstruireDepuisFoyer();
+    foyerApplication = true; sauver(); foyerApplication = false;
+    await envoyerFoyer();
+    rendreTout(); changerOnglet("semaine");
+    toast("Bienvenue dans le foyer ✔");
+  } catch (e) { toast("Impossible de rejoindre : " + e.message); }
+}
+function quitterFoyer() {
+  if (!confirm("Quitter le foyer ? Tu gardes une copie de tout sur cet appareil, mais elle ne sera plus synchronisée.")) return;
+  state.foyer = null; sauver(); rendreReglages(); toast("Tu as quitté le foyer.");
+}
+const lienFoyer = () => `${state.serveur || location.origin}/#foyer=${state.foyer.code}`;
+function htmlFoyer() {
+  const F = state.foyer;
+  if (!state.serveur) return `<p class="aide">Le partage entre appareils passe par le serveur Panki Popote (voir plus bas).</p>`;
+  if (!F) return `<p class="aide">Partage le menu, le placard, la liste de courses et les semaines enregistrées avec les autres membres du foyer, sans compte ni mot de passe. Les calories et les portions restent personnelles.</p>
+    <div class="btns"><button class="btn" data-action="foyer-creer">🏠 Créer un foyer</button></div>
+    <label>Ou rejoindre avec un lien ou un code</label>
+    <div class="ajout-placard"><input type="text" id="code-foyer" placeholder="foy_… ou lien d'invitation" autocomplete="off"><button class="btn secondaire petit" data-action="foyer-rejoindre">Rejoindre</button></div>`;
+  let qr = "";
+  try { const q = qrcode(0, "M"); q.addData(lienFoyer()); q.make(); qr = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) {}
+  return `<p><strong>Tu fais partie d'un foyer.</strong> Menu, placard, courses et semaines sont partagés.</p>
+    <p class="aide" id="etat-foyer">${texteEtatFoyer()}</p>
+    <p class="aide">Pour inviter quelqu'un : fais-lui scanner ce QR code, ou envoie-lui le lien. Garde-le pour le foyer : toute personne qui l'a peut voir et modifier vos menus.</p>
+    ${qr ? `<div class="qr-foyer">${qr}</div>` : ""}
+    <div class="btns"><button class="btn secondaire petit" data-action="foyer-inviter">📤 Envoyer le lien</button>
+    <button class="btn secondaire petit" data-action="foyer-copier">📋 Copier le lien</button>
+    <button class="btn secondaire petit" data-action="foyer-quitter">Quitter le foyer</button></div>`;
+}
+// lien d'invitation : panki-popote.fr/#foyer=foy_…
+function verifierLienFoyer() {
+  const m = location.hash.match(/foyer=(foy_[0-9a-f]{32})/i);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  setTimeout(() => rejoindreFoyer(m[1]), 600);
+}
+window.addEventListener("hashchange", verifierLienFoyer);
+setInterval(() => { if (state.foyer && document.visibilityState === "visible") lireFoyer(); }, 15000);
+document.addEventListener("visibilitychange", () => { if (state.foyer && document.visibilityState === "visible") lireFoyer(); });
+window.addEventListener("online", () => { if (state.foyer) envoyerFoyer(); });
 
 // ---------- PDF (impression) et agenda ----------
 function semaineOuActuelle(id) {
@@ -1735,6 +1932,8 @@ rendreTout();
 { const l = $("#logo-entete"); if (l) l.innerHTML = dessin("duo").replace('viewBox="0 0 200 200"', 'viewBox="8 38 178 178"'); }
 afficherMascotte("semaine");
 synchroniser();
+if (state.foyer) lireFoyer();
+verifierLienFoyer();
 if (!state.reglages.accueilFait) { state.accueilOuvert = true; rendreAccueil(); }
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
