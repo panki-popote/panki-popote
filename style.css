@@ -397,3 +397,44 @@ table.nutri tr.vise th, table.nutri tr.vise td { color: var(--vert); font-weight
 .champ-repere input { width: 90px; }
 .repas-kcal label { display: flex; align-items: center; gap: 6px; margin: 0; width: auto; font-size: .85rem; }
 .repas-kcal select { width: auto; min-width: 0; margin: 0; }
+
+/* ---------- Repas cuisinés, semaines enregistrées ---------- */
+.repas.cuisine { opacity: .6; }
+.repas.cuisine .nom { text-decoration: line-through; text-decoration-color: var(--vert); }
+.btns-semaine { margin-top: 6px; }
+.debut-semaine { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: .92rem; color: var(--gris); }
+.debut-semaine input { width: auto; margin: 0; }
+.semaine-enreg { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--bord); flex-wrap: wrap; }
+.semaine-enreg:first-of-type { border-top: 0; }
+.semaine-enreg.actuelle strong { color: var(--vert); }
+.btns-mini { display: flex; align-items: center; gap: 4px; }
+
+/* ---------- Placard ---------- */
+.ajout-placard { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ajout-placard #placard-ing { flex: 1 1 180px; margin: 0; }
+.ajout-placard #placard-qte { width: 90px; margin: 0; }
+.ligne-placard { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--bord); }
+.ligne-placard:first-of-type { border-top: 0; }
+.ligne-placard .nom { flex: 1; display: flex; flex-direction: column; }
+.ligne-placard small, .ligne-course .qte small { font-size: .75rem; color: var(--gris); display: block; }
+.ligne-placard small.manque { color: #b5651d; }
+.ligne-placard input { width: 70px; margin: 0; text-align: right; }
+.ligne-placard .unite { width: 54px; font-size: .85rem; color: var(--gris); }
+
+/* ---------- Impression (PDF) ---------- */
+#impression { display: none; }
+@media print {
+  body.imprimer > *:not(#impression) { display: none !important; }
+  body.imprimer #impression { display: block; font-family: Georgia, serif; color: #000; font-size: 11pt; }
+  #impression h1 { font-size: 18pt; margin: 0 0 4pt; }
+  #impression h2 { font-size: 14pt; margin: 14pt 0 6pt; border-bottom: 1px solid #999; }
+  #impression h3 { font-size: 12pt; margin: 10pt 0 2pt; }
+  .imp-menu { border-collapse: collapse; width: 100%; }
+  .imp-menu th, .imp-menu td { border: 1px solid #bbb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+  .imp-menu th { width: 28%; }
+  .imp-courses { columns: 2; list-style: none; padding: 0; }
+  .imp-courses li { break-inside: avoid; margin-bottom: 2pt; }
+  .imp-recette { break-inside: avoid; }
+  .imp-ingr { font-style: italic; margin: 0 0 4pt; }
+  .imp-pied { margin-top: 16pt; font-size: 9pt; color: #555; }
+}

@@ -36,6 +36,9 @@ const state = {
   mesRecettes: LS.get("mesRecettes", []),
   plan: LS.get("plan", null),
   achetes: new Set(LS.get("achetes", [])),
+  placard: LS.get("placard", {}),        // id ingrédient -> quantité (dans l'unité de l'ingrédient)
+  semaines: LS.get("semaines", []),      // semaines enregistrées
+  debut: LS.get("debut", null),          // date (AAAA-MM-JJ) du premier jour du menu
   recherche: "",
   // serveur Panki Popote : même adresse que l'appli quand elle est servie en http
   serveur: LS.get("serveur", location.protocol.startsWith("http") ? location.origin : ""),
@@ -60,6 +63,9 @@ function sauver() {
   LS.set("mesRecettes", state.mesRecettes);
   LS.set("plan", state.plan);
   LS.set("achetes", [...state.achetes]);
+  LS.set("placard", state.placard);
+  LS.set("semaines", state.semaines);
+  LS.set("debut", state.debut);
   LS.set("serveur", state.serveur);
   LS.set("partagees", state.partagees);
   LS.set("prixServeur", state.prixServeur);
@@ -90,6 +96,24 @@ function formatQte(q, unite) {
   if (unite === "L") return q < 1 ? Math.round(q * 100) + " cl" : (Math.round(q * 100) / 100).toLocaleString("fr-FR") + " L";
   const n = Math.ceil(q - 0.001);
   return n + (n > 1 ? " pièces" : " pièce");
+}
+
+// ---------- Dates du menu ----------
+const isoJour = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dateDe = iso => { const [a, m, j] = iso.split("-").map(Number); return new Date(a, m - 1, j); };
+const plusJours = (iso, n) => { const d = dateDe(iso); d.setDate(d.getDate() + n); return isoJour(d); };
+// lundi de la semaine en cours jusqu'au mercredi, sinon lundi suivant
+function lundiConseille() {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  const dow = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() + (dow <= 2 ? -dow : 7 - dow));
+  return isoJour(d);
+}
+function debutMenu() { if (!state.debut) state.debut = lundiConseille(); return state.debut; }
+const dateCourte = iso => { const d = dateDe(iso); return `${d.getDate()} ${MOIS_COURTS[d.getMonth()]}.`.replace("mai.", "mai").replace("juin.", "juin").replace("août.", "août").replace("mars.", "mars"); };
+function libelleJour(j, debut = debutMenu()) {
+  const d = dateDe(plusJours(debut, j));
+  return `${JOURS[(d.getDay() + 6) % 7]} ${d.getDate()} ${MOIS_COURTS[d.getMonth()]}`.replace(/(janv|févr|avr|juil|sept|oct|nov|déc)$/, "$1.");
 }
 
 // ---------- Données ----------
@@ -306,6 +330,7 @@ function generer() {
     if (c < meilleurCout) { meilleur = p; meilleurCout = c; }
   }
   state.plan = meilleur;
+  if (!state.debut || plusJours(state.debut, 6) < isoJour(new Date())) state.debut = lundiConseille();
   state.reglages.semainesGenerees = (state.reglages.semainesGenerees || 0) + 1;
   state.achetes.clear();
   sauver(); rendreTout();
@@ -392,10 +417,11 @@ function htmlJours(c) {
         ligneKcal = `<div class="repas-kcal"><span>${nr ? `≈ <strong>${Math.round(nr.v[0] * q)} kcal</strong>` : "calories inconnues"}</span>
           <label>portion mangée <select data-portion="${i}">${PORTIONS.map(([v, t]) => `<option value="${v}" ${v === q ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>`;
       }
-      lignes += `<div class="repas"><span class="moment">${s.moment}</span>
+      lignes += `<div class="repas ${s.cuisine ? "cuisine" : ""}"><span class="moment">${s.moment}</span>
         <span class="nom" data-voir="${esc(r.id)}">${esc(r.nom)}${badgesRegime(r)}${r.perso ? '<span class="badge perso">maison</span>' : ""}${r.partagee ? '<span class="badge partagee">partagée</span>' : ""}</span>
         <span class="prix">${euros(cr)}</span>
-        <button class="icone" title="Changer ce repas" data-remplacer="${i}">🔄</button>${ligneKcal}</div>`;
+        <button class="icone" title="Changer ce repas" data-remplacer="${i}" ${s.cuisine ? "disabled" : ""}>🔄</button>
+        <button class="icone bouton-cuisine" title="${s.cuisine ? "Cuisiné ! (cliquer pour annuler)" : "Marquer comme cuisiné : ses ingrédients sortent du placard"}" data-cuisine="${i}">${s.cuisine ? "✅" : "🍳"}</button>${ligneKcal}</div>`;
     }
     let totalJour = "";
     if (suivi && kcalJour > 0) {
@@ -403,7 +429,7 @@ function htmlJours(c) {
       totalJour = `<span class="kcal-jour">≈ ${Math.round(kcalJour)} kcal${manque ? " (+ ?)" : ""}${rep ? ` sur ${rep}` : ""}</span>`
         + (rep ? `<span class="barre-kcal"><span style="width:${Math.min(100, kcalJour / rep * 100).toFixed(0)}%"></span></span>` : "");
     }
-    html += `<div class="jour"><div class="jour-titre">${JOURS[j % 7]}${totalJour}</div>${lignes}`;
+    html += `<div class="jour"><div class="jour-titre">${libelleJour(j)}${totalJour}</div>${lignes}`;
     html += `</div>`;
   }
   return html;
@@ -453,7 +479,15 @@ function rendreSemaine() {
     </div>
     <div class="btns"><button class="btn" data-action="generer">🔀 Nouvelle semaine</button>
     <button class="btn secondaire" data-onglet-lien="courses">🛒 Liste de courses</button></div>
+    <div class="btns btns-semaine">
+      <button class="btn secondaire petit" data-action="enregistrer-semaine">💾 Enregistrer</button>
+      <button class="btn secondaire petit" data-action="semaine-suivante">➡️ Semaine suivante</button>
+      <button class="btn secondaire petit" data-action="imprimer">🖨️ PDF</button>
+      <button class="btn secondaire petit" data-action="agenda">📅 Agenda</button>
+    </div>
+    <label class="debut-semaine">Le menu commence le <input type="date" data-debut value="${debutMenu()}"></label>
   </div><div id="jours">${htmlJours(c)}</div>
+  ${htmlSemainesEnregistrees()}
   ${(state.reglages.semainesGenerees || 0) >= 3 && !state.reglages.banniereFermee ? banniereFete(true) : ""}
   <p class="lien-soutien"><button class="lien" data-onglet-lien="projet">♥ Panki Popote est gratuit grâce aux dons · Soutenir</button> · <button class="lien" data-action="aller-idees">💬 Une idée ? Un souci ?</button></p>`;
   el.innerHTML = html;
@@ -473,43 +507,61 @@ function majDirect() {
 function rendreCourses() {
   const el = $("#courses");
   if (!state.plan || !state.plan.length) { el.innerHTML = `<div class="carte vide">Génère d'abord un menu dans l'onglet Semaine.</div>`; return; }
-  const ing = ingredients();
-  const b = besoinsPlan(state.plan);
-  const bioSet = bioEffectif(b);
+  const { ing, bioSet, lignes } = listeCourses();
   const mixte = state.reglages.mode === "mixte";
-  const parRayon = {};
-  for (const [id, q] of b) {
-    const i = ing.get(id); if (!i) continue;
-    (parRayon[i.rayon] = parRayon[i.rayon] || []).push({ i, q });
+  const parRayon = {}, auPlacard = [];
+  for (const l of lignes) {
+    if (l.q < 1e-6) { auPlacard.push(l); continue; }
+    (parRayon[l.i.rayon] = parRayon[l.i.rayon] || []).push(l);
   }
+  const nbCoches = lignes.filter(l => l.q > 1e-6 && state.achetes.has(l.i.id)).length;
   let html = `<div class="carte"><h2>Liste de courses</h2>
     <p class="aide">Mode : <strong>${MODES[state.reglages.mode].nom}</strong>. ${mixte ? "Clique sur « bio » pour choisir chaque ingrédient." : "Passe en mode Mixte pour choisir ingrédient par ingrédient."}</p>
-    <p class="aide">Les prix sont proportionnels aux quantités utilisées (les placards ne sont pas déduits).</p>
-    <div class="btns"><button class="btn secondaire petit" data-action="copier">📋 Copier la liste</button></div></div>`;
+    <p class="aide">Ce que tu as déjà dans ton <button class="lien" data-onglet-lien="placard">placard</button> est déduit. Les repas déjà cuisinés ne comptent plus. Prix proportionnels aux quantités.</p>
+    <div class="btns"><button class="btn secondaire petit" data-action="copier">📋 Copier la liste</button>
+    <button class="btn petit" data-action="ranger-achats" ${nbCoches ? "" : "disabled"}>🧺 Ranger mes achats au placard${nbCoches ? ` (${nbCoches})` : ""}</button></div>
+    <p class="aide">Coche ce que tu as acheté, puis range-le : le placard se met à jour.</p></div>`;
+  if (!lignes.some(l => l.q > 1e-6)) html += `<div class="carte vide"><p>Rien à acheter : tout est déjà dans ton placard. 🎉</p></div>`;
   let total = 0;
   const ordre = Object.keys(parRayon).sort((a, b) => (RAYONS.indexOf(a) + 99) % 99 - (RAYONS.indexOf(b) + 99) % 99);
   for (const rayon of ordre) {
     html += `<div class="carte"><h3>${esc(rayon)}</h3>`;
-    for (const { i, q } of parRayon[rayon].sort((a, b) => a.i.nom.localeCompare(b.i.nom))) {
+    for (const { i, q, dispo } of parRayon[rayon].sort((a, b) => a.i.nom.localeCompare(b.i.nom))) {
       const estBio = bioSet.has(i.id);
       const p = q * (estBio ? i.bio : i.conv); total += p;
       html += `<div class="ligne-course ${state.achetes.has(i.id) ? "achete" : ""}">
         <input type="checkbox" data-achete="${esc(i.id)}" ${state.achetes.has(i.id) ? "checked" : ""}>
         <span class="nom">${esc(i.nom)}</span>
         <button class="bascule-bio ${estBio ? "on" : ""}" data-bio="${esc(i.id)}" ${mixte ? "" : "disabled"}>bio</button>
-        <span class="qte">${formatQte(q, i.unite)}</span>
+        <span class="qte">${formatQte(q, i.unite)}${dispo > 1e-6 ? `<small>(${formatQte(dispo, i.unite)} au placard)</small>` : ""}</span>
         <span class="prix">${euros(p)}</span></div>`;
     }
     html += `</div>`;
   }
-  html += `<div class="carte"><strong>Total estimé : ${euros(total)}</strong></div><div class="carte">${blocTicket()}</div>`;
+  html += `<div class="carte"><strong>Total estimé : ${euros(total)}</strong></div>`;
+  if (auPlacard.length) html += `<details class="carte"><summary><strong>🥫 Déjà dans ton placard (${auPlacard.length})</strong></summary>
+    ${auPlacard.sort((a, b) => a.i.nom.localeCompare(b.i.nom)).map(l => `<div class="ligne-course achete"><span class="nom">${esc(l.i.nom)}</span><span class="qte">${formatQte(l.besoin, l.i.unite)}</span></div>`).join("")}</details>`;
+  html += `<div class="carte">${blocTicket()}</div>`;
   el.innerHTML = html;
 }
 
-function texteListe() {
-  const ing = ingredients(), b = besoinsPlan(state.plan), bioSet = bioEffectif(b);
+// besoins des repas pas encore cuisinés, moins ce qu'il y a dans le placard
+function listeCourses(plan = state.plan, avecPlacard = true) {
+  const ing = ingredients();
+  const b = besoinsPlan((plan || []).filter(s => !s.cuisine));
+  const bioSet = bioEffectif(b);
   const lignes = [];
-  for (const [id, q] of b) { const i = ing.get(id); if (i) lignes.push(`- ${i.nom}${bioSet.has(id) ? " (bio)" : ""} : ${formatQte(q, i.unite)}`); }
+  for (const [id, besoin] of b) {
+    const i = ing.get(id); if (!i) continue;
+    const dispo = avecPlacard ? (state.placard[id] || 0) : 0;
+    lignes.push({ i, besoin, dispo, q: Math.max(0, besoin - dispo) });
+  }
+  return { ing, b, bioSet, lignes };
+}
+function texteListe() {
+  const { b, bioSet, lignes: ls, ing } = listeCourses();
+  const lignes = [];
+  for (const l of ls) if (l.q > 1e-6) lignes.push(`- ${l.i.nom}${bioSet.has(l.i.id) ? " (bio)" : ""} : ${formatQte(l.q, l.i.unite)}`);
   const op = [...b.keys()].some(id => ing.get(id) && ing.get(id).source === "openprices");
   return "Courses Panki Popote\n" + lignes.sort().join("\n") + (op ? "\n\nPrix : Open Prices / Open Food Facts (ODbL) — " + URL_OP : "");
 }
@@ -1210,6 +1262,7 @@ function fermerModale() { $("#modale").classList.add("cache"); fermerChoix(); }
 const MASCOTTE_ONGLET = {
   semaine: ["chef", "Le chef T-rex a préparé ta semaine."],
   courses: ["courses", "Panier prêt ? On file faire les courses !"],
+  placard: ["carrousel", "Voyons ce qu'il reste dans le placard !"],
   recettes: ["cocotte", "Qu'est-ce qu'on mijote aujourd'hui ?"],
   ingredients: ["carrousel", "Des prix citoyens, relevés près de chez toi."],
   reglages: ["reglages", "Dis-nous ce que tu aimes, et ce que tu n'aimes pas."],
@@ -1275,6 +1328,19 @@ document.addEventListener("click", e => {
   else if (d.ciForme) { choix.forme = d.ciForme; rendreChoix(); }
   else if (d.ciRetour) { if (d.ciRetour === "racine") choix.theme = null; choix.forme = null; rendreChoix(); }
   else if (d.ciIng) choisirIng(d.ciIng);
+  else if (d.action === "ranger-achats") rangerAchats();
+  else if (d.cuisine !== undefined) basculerCuisine(+d.cuisine);
+  else if (d.action === "placard-ajouter") ajouterAuPlacardDepuisFormulaire();
+  else if (d.placardRetirer) { delete state.placard[d.placardRetirer]; sauver(); rendrePlacard(); rendreCourses(); }
+  else if (d.action === "placard-vider") { if (confirm("Vider tout le placard ?")) { state.placard = {}; sauver(); rendrePlacard(); rendreCourses(); } }
+  else if (d.action === "enregistrer-semaine") enregistrerSemaine();
+  else if (d.action === "semaine-suivante") semaineSuivante();
+  else if (d.action === "imprimer") imprimerSemaine();
+  else if (d.action === "agenda") exporterAgenda();
+  else if (d.semaineOuvrir) ouvrirSemaine(d.semaineOuvrir);
+  else if (d.semainePdf) imprimerSemaine(d.semainePdf);
+  else if (d.semaineAgenda) exporterAgenda(d.semaineAgenda);
+  else if (d.semaineSuppr) { if (confirm("Supprimer cette semaine enregistrée ?")) { state.semaines = state.semaines.filter(x => x.id !== d.semaineSuppr); sauver(); rendreSemaine(); } }
   else if (d.action === "copier") { navigator.clipboard.writeText(texteListe()).then(() => toast("Liste copiée ✔"), () => toast("Copie impossible")); }
   else if (d.action === "exporter") exporter();
   else if (d.action === "openprices") majOpenPrices();
@@ -1329,6 +1395,15 @@ document.addEventListener("change", e => {
     state.reglages.repas = ["midi", "soir"].filter(m => s.has(m)); sauver();
     if (state.accueilOuvert) rendreAccueil();
   }
+  else if (d.placardQte) {
+    const i = ingredients().get(d.placardQte); if (!i) return;
+    const v = parseFloat(t.value.replace(",", "."));
+    if (isNaN(v)) { rendrePlacard(); return; }
+    if (v <= 0) delete state.placard[i.id]; else state.placard[i.id] = v / uniteSaisie(i.unite)[1];
+    sauver(); rendrePlacard(); rendreCourses();
+  }
+  else if (t.hasAttribute("data-debut")) { if (t.value) { state.debut = t.value; sauver(); rendreSemaine(); } }
+  else if (t.id === "placard-ing") { const i = ingredientParNom(t.value); $("#placard-unite").textContent = i ? uniteSaisie(i.unite)[0] : ""; }
   else if (t.hasAttribute("data-suivi-calories")) { state.reglages.suiviCalories = t.checked; sauver(); rendreReglages(); rendreSemaine(); }
   else if (t.hasAttribute("data-repere-kcal")) { const v = parseInt(t.value, 10); state.reglages.repereKcal = v > 0 ? v : 0; sauver(); rendreSemaine(); }
   else if (d.portion !== undefined) { const sl = state.plan[+d.portion]; if (sl) { sl.portion = +t.value; sauver(); rendreSemaine(); } }
@@ -1461,7 +1536,200 @@ async function envoyerMessage() {
   bouton.disabled = false;
 }
 
-function rendreTout() { rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }
+// ---------- Placard ----------
+function uniteSaisie(u) { return u === "kg" ? ["g", 1000] : u === "L" ? ["cl", 100] : ["pièce(s)", 1]; }
+function ajouterPlacard(id, q) {
+  const v = (state.placard[id] || 0) + q;
+  if (v > 1e-6) state.placard[id] = Math.round(v * 1000) / 1000; else delete state.placard[id];
+}
+function rangerAchats() {
+  const { lignes } = listeCourses();
+  let n = 0;
+  for (const l of lignes) {
+    if (!state.achetes.has(l.i.id) || l.q < 1e-6) continue;
+    ajouterPlacard(l.i.id, l.i.unite === "pièce" ? Math.ceil(l.q - 0.001) : l.q); n++;
+  }
+  state.achetes.clear(); sauver(); rendreCourses(); rendrePlacard();
+  toast(n ? `${n} article${n > 1 ? "s" : ""} rangé${n > 1 ? "s" : ""} dans le placard ✔` : "Coche d'abord ce que tu as acheté.");
+}
+function basculerCuisine(i) {
+  const s = state.plan && state.plan[i], r = s && recette(s.recette);
+  if (!r) return;
+  if (!s.cuisine) {
+    const pris = {};
+    for (const [id, q] of besoinsRecette(r)) {
+      const t = Math.min(state.placard[id] || 0, q);
+      if (t > 1e-6) { pris[id] = t; ajouterPlacard(id, -t); }
+    }
+    s.cuisine = true; s.pris = pris;
+    toast(Object.keys(pris).length ? "Bon appétit ! Les ingrédients sont sortis du placard." : "Repas noté comme cuisiné.");
+  } else {
+    for (const [id, q] of Object.entries(s.pris || {})) ajouterPlacard(id, q);
+    s.cuisine = false; delete s.pris;
+    toast("Repas remis à cuisiner : ingrédients rendus au placard.");
+  }
+  sauver(); rendreSemaine(); rendreCourses(); rendrePlacard();
+}
+function rendrePlacard() {
+  const el = $("#placard"); if (!el) return;
+  const ing = ingredients();
+  const besoins = besoinsPlan((state.plan || []).filter(s => !s.cuisine));
+  const ids = Object.keys(state.placard).filter(id => ing.get(id));
+  const parRayon = {};
+  for (const id of ids) { const i = ing.get(id); (parRayon[i.rayon] = parRayon[i.rayon] || []).push(i); }
+  let html = `<div class="carte"><h2>🥫 Mon placard</h2>
+    <p class="aide">Ce que tu as chez toi. Les achats rangés depuis la liste de courses arrivent ici ; les repas marqués 🍳 cuisinés en retirent leurs ingrédients. La liste de courses déduit ce que tu as déjà.</p>
+    <div class="ajout-placard">
+      <input id="placard-ing" type="text" list="dl-placard" placeholder="Ajouter un ingrédient…" autocomplete="off">
+      <input id="placard-qte" type="text" inputmode="decimal" placeholder="quantité"><span id="placard-unite" class="aide"></span>
+      <button class="btn petit" data-action="placard-ajouter">Ajouter</button>
+    </div>
+    <datalist id="dl-placard">${[...ing.values()].sort((a, b) => a.nom.localeCompare(b.nom)).map(i => `<option value="${esc(i.nom)}">`).join("")}</datalist></div>`;
+  if (!ids.length) html += `<div class="carte vide"><p>Ton placard est vide pour l'instant.</p><p class="aide">Ajoute ce que tu as déjà, ou range tes achats depuis la liste de courses.</p></div>`;
+  const ordre = Object.keys(parRayon).sort((a, b) => (RAYONS.indexOf(a) + 99) % 99 - (RAYONS.indexOf(b) + 99) % 99);
+  for (const rayon of ordre) {
+    html += `<div class="carte"><h3>${esc(rayon)}</h3>`;
+    for (const i of parRayon[rayon].sort((a, b) => a.nom.localeCompare(b.nom))) {
+      const [u, f] = uniteSaisie(i.unite), q = state.placard[i.id], besoin = besoins.get(i.id) || 0;
+      const v = Math.round(q * f * 10) / 10;
+      html += `<div class="ligne-placard">
+        <span class="nom">${esc(i.nom)}${besoin > 1e-6 ? `<small class="${besoin > q + 1e-6 ? "manque" : "ok"}">${besoin > q + 1e-6 ? "il en faudra" : "prévu au menu :"} ${formatQte(besoin, i.unite)}</small>` : ""}</span>
+        <input type="text" inputmode="decimal" value="${String(v).replace(".", ",")}" data-placard-qte="${esc(i.id)}" aria-label="Quantité de ${esc(i.nom)}"><span class="unite">${u}</span>
+        <button class="icone" title="Retirer du placard" data-placard-retirer="${esc(i.id)}">✕</button></div>`;
+    }
+    html += `</div>`;
+  }
+  if (ids.length) html += `<div class="btns"><button class="btn secondaire petit" data-action="placard-vider">Vider le placard</button></div>`;
+  el.innerHTML = html;
+}
+function ingredientParNom(nom) {
+  const n = nom.trim().toLowerCase();
+  return [...ingredients().values()].find(i => i.nom.toLowerCase() === n);
+}
+function ajouterAuPlacardDepuisFormulaire() {
+  const i = ingredientParNom($("#placard-ing").value || "");
+  if (!i) { toast("Choisis un ingrédient dans la liste."); return; }
+  const [, f] = uniteSaisie(i.unite);
+  const v = parseFloat(($("#placard-qte").value || "").replace(",", "."));
+  if (!(v > 0)) { toast("Indique une quantité."); return; }
+  ajouterPlacard(i.id, v / f); sauver(); rendrePlacard(); rendreCourses();
+  toast(`${i.nom} ajouté au placard ✔`);
+}
+
+// ---------- Semaines enregistrées ----------
+function htmlSemainesEnregistrees() {
+  if (!state.semaines.length) return "";
+  const ing = ingredients();
+  return `<div class="carte"><h2>📚 Mes semaines enregistrées</h2>
+    ${state.semaines.slice().sort((a, b) => b.debut.localeCompare(a.debut)).map(w => {
+      const actuelle = w.debut === state.debut && JSON.stringify(w.plan.map(x => x.recette)) === JSON.stringify((state.plan || []).map(x => x.recette));
+      const c = cout(besoinsPlan(w.plan), new Set(), ing);
+      return `<div class="semaine-enreg ${actuelle ? "actuelle" : ""}">
+        <div><strong>${esc(w.nom)}</strong>${actuelle ? ' <span class="badge">affichée</span>' : ""}<br><span class="aide">${w.plan.length} repas · ${w.personnes} pers. · ≈ ${euros(c)} en conventionnel</span></div>
+        <div class="btns-mini">
+          ${actuelle ? "" : `<button class="btn secondaire petit" data-semaine-ouvrir="${w.id}">Ouvrir</button>`}
+          <button class="icone" title="PDF" data-semaine-pdf="${w.id}">🖨️</button>
+          <button class="icone" title="Ajouter à l'agenda" data-semaine-agenda="${w.id}">📅</button>
+          <button class="icone" title="Supprimer" data-semaine-suppr="${w.id}">🗑</button></div></div>`;
+    }).join("")}</div>`;
+}
+function enregistrerSemaine(silencieux) {
+  if (!state.plan || !state.plan.length) return;
+  const debut = debutMenu();
+  const w = { id: debut, nom: `Semaine du ${libelleJour(0, debut).toLowerCase()}`, debut, personnes: state.reglages.personnes,
+    plan: state.plan.map(({ jour, moment, recette, portion }) => ({ jour, moment, recette, ...(portion ? { portion } : {}) })) };
+  const k = state.semaines.findIndex(x => x.id === w.id);
+  if (k >= 0) state.semaines[k] = w; else state.semaines.push(w);
+  sauver(); rendreSemaine();
+  if (!silencieux) toast("Semaine enregistrée ✔");
+}
+function semaineSuivante() {
+  if (state.plan && state.plan.length) enregistrerSemaine(true);
+  state.debut = plusJours(debutMenu(), 7);
+  generer();
+  toast(`Semaine enregistrée. Voici le menu à partir du ${dateCourte(state.debut)}`);
+}
+function ouvrirSemaine(id) {
+  const w = state.semaines.find(x => x.id === id); if (!w) return;
+  if (state.plan && state.plan.length && !state.semaines.some(x => x.id === state.debut) && !confirm("Le menu affiché n'est pas enregistré. Le remplacer quand même ?")) return;
+  state.plan = w.plan.map(x => ({ ...x })); state.debut = w.debut;
+  if (w.personnes) state.reglages.personnes = w.personnes;
+  state.achetes.clear(); sauver(); rendreTout(); window.scrollTo(0, 0);
+  toast(`${w.nom} ouverte`);
+}
+
+// ---------- PDF (impression) et agenda ----------
+function semaineOuActuelle(id) {
+  const w = id && state.semaines.find(x => x.id === id);
+  return w ? { plan: w.plan, debut: w.debut, nom: w.nom, personnes: w.personnes } :
+    { plan: state.plan || [], debut: debutMenu(), nom: `Semaine du ${libelleJour(0).toLowerCase()}`, personnes: state.reglages.personnes };
+}
+function imprimerSemaine(id) {
+  const w = semaineOuActuelle(id);
+  if (!w.plan.length) return;
+  const persoSauve = state.reglages.personnes; state.reglages.personnes = w.personnes;
+  const { lignes, bioSet } = listeCourses(w.plan.map(x => ({ ...x, cuisine: false })), !id);
+  let h = `<h1>🧺 Panki Popote — ${esc(w.nom)}</h1><p>${w.personnes} personne${w.personnes > 1 ? "s" : ""}</p><h2>Menu</h2><table class="imp-menu">`;
+  const jours = [...new Set(w.plan.map(s => s.jour))].sort((a, b) => a - b);
+  for (const j of jours) h += `<tr><th>${libelleJour(j, w.debut)}</th><td>${w.plan.filter(s => s.jour === j).map(s => { const r = recette(s.recette); return r ? `<b>${s.moment}</b> : ${esc(r.nom)}` : ""; }).join("<br>")}</td></tr>`;
+  h += `</table><h2>Liste de courses${id ? "" : " (placard déduit)"}</h2><ul class="imp-courses">`;
+  for (const l of lignes.filter(l => l.q > 1e-6).sort((a, b) => a.i.rayon.localeCompare(b.i.rayon) || a.i.nom.localeCompare(b.i.nom)))
+    h += `<li>☐ ${esc(l.i.nom)}${bioSet.has(l.i.id) ? " (bio)" : ""} : ${formatQte(l.q, l.i.unite)}</li>`;
+  h += `</ul><h2>Recettes</h2>`;
+  const vues = new Set();
+  for (const s of w.plan) {
+    const r = recette(s.recette); if (!r || vues.has(r.id)) continue; vues.add(r.id);
+    const f = w.personnes / (r.portions || 4), ing = ingredients();
+    const ingr = r.lignes ? r.lignes.map(esc) : r.ingr.map(([iid, q]) => { const i = ing.get(iid); return i ? `${esc(i.nom)} : ${formatQte(q * f, i.unite)}` : ""; }).concat((r.extras || []).map(esc));
+    h += `<div class="imp-recette"><h3>${esc(r.nom)}</h3><p class="imp-ingr">${ingr.filter(Boolean).join(" · ")}</p><ol>${(r.etapes || []).map(e => `<li>${esc(e)}</li>`).join("")}</ol></div>`;
+  }
+  h += `<p class="imp-pied">panki-popote.fr — menus de la semaine à petit prix</p>`;
+  state.reglages.personnes = persoSauve;
+  let zone = $("#impression");
+  if (!zone) { zone = document.createElement("div"); zone.id = "impression"; document.body.appendChild(zone); }
+  zone.innerHTML = h;
+  document.body.classList.add("imprimer");
+  const fin = () => { document.body.classList.remove("imprimer"); window.removeEventListener("afterprint", fin); };
+  window.addEventListener("afterprint", fin);
+  setTimeout(() => window.print(), 50);
+}
+const icsTexte = t => t.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+function icsPlier(ligne) {
+  const out = []; let l = ligne;
+  while (l.length > 70) { out.push(l.slice(0, 70)); l = " " + l.slice(70); }
+  out.push(l); return out.join("\r\n");
+}
+function exporterAgenda(id) {
+  const w = semaineOuActuelle(id);
+  if (!w.plan.length) return;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Panki Popote//Menus//FR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:Panki Popote"];
+  const ing = ingredients();
+  w.plan.forEach((s, k) => {
+    const r = recette(s.recette); if (!r) return;
+    const ymd = plusJours(w.debut, s.jour).replace(/-/g, "");
+    const [h1, h2] = s.moment === "midi" ? ["120000", "130000"] : ["193000", "203000"];
+    const f = w.personnes / (r.portions || 4);
+    const liste = r.lignes ? r.lignes.join("\n") : r.ingr.map(([iid, q]) => { const i = ing.get(iid); return i ? `- ${i.nom} : ${formatQte(q * f, i.unite)}` : ""; }).filter(Boolean).join("\n");
+    L.push("BEGIN:VEVENT", `UID:panki-${w.debut}-${k}@panki-popote.fr`, `DTSTAMP:${stamp}`, `DTSTART:${ymd}T${h1}`, `DTEND:${ymd}T${h2}`,
+      `SUMMARY:${icsTexte("🍽 " + r.nom)}`, `DESCRIPTION:${icsTexte(`Pour ${w.personnes} :\n${liste}\n\nRecette complète sur panki-popote.fr`)}`,
+      "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsTexte("À préparer : " + r.nom)}`, "TRIGGER:-PT1H", "END:VALARM", "END:VEVENT");
+  });
+  L.push("END:VCALENDAR");
+  const texte = L.map(icsPlier).join("\r\n") + "\r\n";
+  const nomFichier = `panki-${w.debut}.ics`;
+  const fichier = new File([texte], nomFichier, { type: "text/calendar" });
+  if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    navigator.share({ files: [fichier], title: w.nom }).catch(() => telecharger(fichier, nomFichier));
+  } else telecharger(fichier, nomFichier);
+}
+function telecharger(blob, nom) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = nom;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast("Fichier agenda téléchargé : ouvre-le pour ajouter les repas et leurs rappels.");
+}
+
+function rendreTout() { rendrePlacard(); rendreSemaine(); rendreCourses(); rendreRecettes(); rendreIngredients(); rendreReglages(); rendreCredits(); rendreProjet(); }
 rendreTout();
 // le duo recadré au plus près des personnages, pour qu'ils remplissent le petit cadre
 { const l = $("#logo-entete"); if (l) l.innerHTML = dessin("duo").replace('viewBox="0 0 200 200"', 'viewBox="8 38 178 178"'); }
